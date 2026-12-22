@@ -12,16 +12,40 @@ const settings = Object.assign({
 }, JSON.parse(localStorage.getItem('lodge.settings') || '{}'))
 const saveSettings = () => localStorage.setItem('lodge.settings', JSON.stringify(settings))
 
+// ---------- icons ----------
+
+const svg = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`
+const MIC = '<path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>'
+const HEAD = '<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="6" rx="1"/><rect x="17" y="14" width="4" height="6" rx="1"/>'
+const SLASH = '<path d="M4 4l16 16"/>'
+const I = {
+  mic: svg(MIC), micOff: svg(MIC + SLASH), head: svg(HEAD), headOff: svg(HEAD + SLASH),
+  cam: svg('<rect x="3" y="7" width="12" height="10" rx="2"/><path d="M15 11l6-3v8l-6-3z"/>'),
+  screen: svg('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>'),
+  leave: svg('<path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H9"/>'),
+  add: svg('<path d="M4 5h16v11H9l-5 4z"/><path d="M12 8v5M9.5 10.5h5"/>'),
+  link: svg('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>'),
+  obs: svg('<circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/>'),
+  gear: svg('<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>'),
+  server: svg('<rect x="4" y="4" width="16" height="7" rx="1.5"/><rect x="4" y="13" width="16" height="7" rx="1.5"/><path d="M8 7.5h.01M8 16.5h.01"/>'),
+  chan: svg('<path d="M4 5h16v11H9l-5 4z"/>'),
+  idle: svg('<circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/>')
+}
+const tool = (id, icon, label) => { $(id).innerHTML = `${icon}<span class="tl">${label}</span>` }
+
 // ---------- state ----------
 
 let room = null
 let code = ''
 let me = ''
 let member = null // per-user state: {role, name, voice, muted, deaf, speaking, cam, screen}
-let layout = null // shared state: {text: [], voice: []}
+let layout = null // shared state: {voice: [room names]}
 const act = {}
-let currentText = 'general'
-const messages = new Map() // channel -> [{id, ch, from, name, text, ts}]
+let tab = 'space' // which chat tab is open: 'space' or 'room:<name>'
+let selected = 'space' // what the info pane shows: 'space', 'room:<name>' or 'person:<id>'
+const messages = new Map() // chat key -> [{id, ch, from, name, text, ts}]
+const events = [] // local "Sam joined Lounge" lines for the space tab
+const unread = new Set()
 let historyAsked = false
 
 const voice = {
@@ -41,15 +65,20 @@ const voice = {
   lastLoud: 0
 }
 const remoteAudio = new Map() // userId -> <audio>
-const remoteVideo = new Map() // userId -> {stream, el}
+const remoteVideo = new Map() // userId -> {stream}
 
 // ---------- helpers ----------
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c])
 const cleanName = s => String(s || '').trim().slice(0, 32) || 'Guest'
-const cleanChan = s => String(s || '').trim().toLowerCase().replace(/[^a-z0-9 _-]/g, '').replace(/\s+/g, '-').slice(0, 24)
 const cleanRoomName = s => String(s || '').trim().replace(/[<>]/g, '').slice(0, 24)
+const cleanKey = s => {
+  s = String(s || '')
+  if (s.startsWith('room:')) return 'room:' + cleanRoomName(s.slice(5))
+  return 'space'
+}
 const initial = n => (cleanName(n)[0] || '?').toUpperCase()
+const clock = ts => new Date(ts).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})
 
 function toast(text) {
   const t = $('toast')
@@ -84,16 +113,24 @@ function chime(up = true) {
 function members() {
   const out = {}
   for (const [id, m] of Object.entries(member?.getAll() || {})) if (m && m.role === 'member') out[id] = m
+  const self = member?.get(me)
+  if (self) out[me] = {...self, speaking: voice.gateOpen && !voice.muted}
   return out
 }
 const nameOf = id => (id === me ? settings.name : member?.get(id)?.name) || 'Someone'
 
-// ---------- lobby ----------
+function logEvent(text) {
+  events.push({ts: Date.now(), text})
+  if (events.length > 200) events.shift()
+  if (tab === 'space') renderMessages()
+}
+
+// ---------- connect window ----------
 
 function renderRecent() {
   const list = settings.recent.filter(Boolean)
   $('recentWrap').hidden = !list.length
-  $('recentList').innerHTML = list.map(c => `<button class="recent-btn" data-code="${esc(c)}">${esc(c)}</button>`).join('')
+  $('recentList').innerHTML = list.map(c => `<button type="button" class="recent-btn" data-code="${esc(c)}">${I.server}${esc(c)}</button>`).join('')
   $('recentList').querySelectorAll('button').forEach(b => { b.onclick = () => enterSpace(b.dataset.code) })
 }
 
@@ -104,7 +141,7 @@ function lobbyError(msg) {
 
 async function enterSpace(rawCode) {
   code = cleanCode(rawCode)
-  if (!code) return lobbyError('Type a space code first.')
+  if (!code) return lobbyError('Type a space code, or press New space.')
   settings.name = cleanName($('nameInput').value || settings.name)
   settings.recent = [code, ...settings.recent.filter(c => c !== code)].slice(0, 6)
   saveSettings()
@@ -119,20 +156,26 @@ async function enterSpace(rawCode) {
   history.replaceState(null, '', `#space=${code}`)
   $('lobby').hidden = true
   $('app').hidden = false
-  $('spaceName').textContent = code
 
   loadLocalHistory()
 
   member = room.makeUserState('member', null)
-  layout = room.makeState('layout', {text: ['general', 'clips'], voice: ['Lounge', 'Gaming', 'AFK']})
+  layout = room.makeState('layout', {voice: ['Lounge', 'Gaming', 'AFK']})
   act.msg = room.makeAction('msg')
   act.history = room.makeAction('history', {kind: 'request'})
 
   await member.set({role: 'member', name: settings.name, voice: null, muted: false, deaf: false, speaking: false, cam: false, screen: false})
+  logEvent(`You connected to ${code}`)
 
   member.onChange((value, c) => {
     if (c.self) return
     const prev = c.prev
+    if (value?.role === 'member' || prev?.role === 'member') {
+      const who = value?.name || prev?.name || 'Someone'
+      if (!prev && value) logEvent(`${who} connected`)
+      else if (prev && !value) logEvent(`${who} disconnected`)
+      else if (prev?.voice !== value?.voice) logEvent(value?.voice ? `${who} joined ${value.voice}` : `${who} left ${prev.voice}`)
+    }
     if (voice.channel && prev?.voice !== value?.voice && value?.role === 'member') {
       if (value?.voice === voice.channel) chime(true)
       else if (prev?.voice === voice.channel) chime(false)
@@ -148,6 +191,7 @@ async function enterSpace(rawCode) {
     voice.sentVoice.delete(userId)
     voice.sentVideo.delete(userId)
     dropRemote(userId)
+    if (selected === `person:${userId}`) selected = 'space'
     render()
   })
 
@@ -162,11 +206,11 @@ async function enterSpace(rawCode) {
   act.history.onRequest(() => exportHistory())
   room.onError(err => toast(`Connection problem: ${err.message || err.code}`))
 
-  openText('general')
+  openTab('space')
   render()
 }
 
-// ---------- text chat ----------
+// ---------- chat ----------
 
 // Catch up on messages sent while we were away, from the first person we meet.
 async function askHistory(userId) {
@@ -177,7 +221,7 @@ async function askHistory(userId) {
     if (Array.isArray(list)) list.forEach(m => addMessage(m, {quiet: true, noSave: true}))
     saveLocalHistory()
     renderMessages()
-    renderTree()
+    renderTabs()
   } catch { historyAsked = false }
 }
 
@@ -202,7 +246,7 @@ function exportHistory() {
 
 function addMessage(m, {quiet = false, noSave = false} = {}) {
   if (!m || typeof m.text !== 'string' || !m.id) return
-  const ch = cleanChan(m.ch) || 'general'
+  const ch = cleanKey(m.ch)
   const list = messages.get(ch) || []
   if (list.some(x => x.id === m.id)) return
   list.push({id: String(m.id).slice(0, 64), ch, from: String(m.from || ''), name: cleanName(m.name), text: m.text.slice(0, 2000), ts: Number(m.ts) || Date.now()})
@@ -211,38 +255,41 @@ function addMessage(m, {quiet = false, noSave = false} = {}) {
   messages.set(ch, list)
   if (!noSave) saveLocalHistory()
   if (quiet) return
-  if (ch === currentText) renderMessages()
+  if (ch === tab) renderMessages()
   else {
     unread.add(ch)
-    renderTree()
+    renderTabs()
   }
 }
-const unread = new Set()
 
-function openText(ch) {
-  currentText = ch
-  unread.delete(ch)
-  $('chanName').textContent = ch
-  $('msgInput').placeholder = `Message #${ch}`
+function openTab(key) {
+  tab = key
+  unread.delete(key)
+  $('msgInput').placeholder = key === 'space' ? `Message everyone in ${code}` : `Message ${key.slice(5)}`
+  renderTabs()
   renderMessages()
-  renderTree()
+}
+
+function renderTabs() {
+  const tabs = [['space', code || 'Space', I.server]]
+  if (voice.channel) tabs.push([`room:${voice.channel}`, voice.channel, I.chan])
+  if (!tabs.some(([k]) => k === tab)) tab = 'space'
+  $('tabs').innerHTML = tabs.map(([k, label, icon]) =>
+    `<button type="button" class="tab ${k === tab ? 'active' : ''} ${unread.has(k) ? 'unread' : ''}" data-tab="${esc(k)}">${icon}${esc(label)}</button>`).join('')
+  $('tabs').querySelectorAll('[data-tab]').forEach(b => { b.onclick = () => openTab(b.dataset.tab) })
 }
 
 function renderMessages() {
   const box = $('messages')
-  const list = messages.get(currentText) || []
-  let lastFrom = ''
-  let lastTs = 0
+  const list = (messages.get(tab) || []).map(m => ({...m, kind: 'msg'}))
+  if (tab === 'space') list.push(...events.map(e => ({...e, kind: 'event'})))
+  list.sort((a, b) => a.ts - b.ts)
   box.innerHTML = list.map(m => {
-    const grouped = m.from === lastFrom && m.ts - lastTs < 5 * 60 * 1000
-    lastFrom = m.from
-    lastTs = m.ts
-    const time = new Date(m.ts).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})
+    const time = `<span class="ts">[${esc(clock(m.ts))}]</span>`
+    if (m.kind === 'event') return `<div class="line event">${time} ${esc(m.text)}</div>`
     const body = esc(m.text).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>')
-    return grouped
-      ? `<div class="msg grouped"><div class="text">${body}</div></div>`
-      : `<div class="msg"><span class="avatar">${esc(initial(m.name))}</span><div><div class="who"><b class="${m.from === me ? 'mine' : ''}">${esc(m.name)}</b> <span class="muted small">${time}</span></div><div class="text">${body}</div></div></div>`
-  }).join('') || `<div class="empty-chat muted">This is the start of #${esc(currentText)}.</div>`
+    return `<div class="line">${time} <b class="who ${m.from === me ? 'mine' : ''}">&lt;${esc(m.name)}&gt;</b> <span class="text">${body}</span></div>`
+  }).join('') || `<div class="line event">Nothing here yet.</div>`
   box.scrollTop = box.scrollHeight
 }
 
@@ -250,7 +297,7 @@ $('composer').onsubmit = e => {
   e.preventDefault()
   const text = $('msgInput').value.trim().slice(0, 2000)
   if (!text || !room) return
-  const m = {id: crypto.randomUUID(), ch: currentText, text, ts: Date.now(), name: settings.name}
+  const m = {id: crypto.randomUUID(), ch: tab, text, ts: Date.now(), name: settings.name}
   act.msg.send(m)
   addMessage({...m, from: me})
   $('msgInput').value = ''
@@ -260,73 +307,140 @@ $('composer').onsubmit = e => {
 
 function render() {
   renderTree()
-  renderMe()
+  renderInfo()
+  renderToolbar()
+  renderTabs()
   renderVideoGrid()
+}
+
+function personRow(id, m) {
+  const state = m.deaf ? 'deaf' : m.muted ? 'muted' : m.speaking ? 'speaking' : ''
+  const icon = m.deaf ? I.headOff : m.muted ? I.micOff : `<span class="led-dot"></span>`
+  const tags = `${m.cam ? `<span class="tag" title="Camera on">${I.cam}</span>` : ''}${m.screen ? `<span class="tag" title="Sharing a screen">${I.screen}</span>` : ''}`
+  return `<div class="node person ${state} ${selected === `person:${id}` ? 'sel' : ''}" data-person="${esc(id)}" data-select="person:${esc(id)}" title="${esc(m.name)}${m.muted ? ' (mic muted)' : ''}${m.deaf ? ' (speakers muted)' : ''}"><span class="st">${icon}</span><span class="pname">${esc(m.name)}</span>${id === me ? '<span class="you">you</span>' : ''}${tags}</div>`
 }
 
 function renderTree() {
   if (!layout) return
-  const lay = layout.get() || {text: [], voice: []}
-  $('textList').innerHTML = lay.text.map(ch =>
-    `<button class="chan ${ch === currentText ? 'active' : ''} ${unread.has(ch) ? 'unread' : ''}" data-text="${esc(ch)}"><span class="hash">#</span>${esc(ch)}</button>`).join('')
-  $('textList').querySelectorAll('[data-text]').forEach(b => { b.onclick = () => openText(b.dataset.text) })
-
+  const lay = layout.get() || {voice: []}
   const all = members()
-  const selfState = member?.get(me)
-  if (selfState) all[me] = {...selfState, speaking: voice.gateOpen && !voice.muted}
-  $('voiceList').innerHTML = lay.voice.map(vc => {
-    const people = Object.entries(all).filter(([, m]) => m.voice === vc)
-    const full = people.length >= VOICE_CAP
-    const rows = people.map(([id, m]) => {
-      const vol = Math.round((settings.volumes[id] ?? 1) * 100)
-      const slider = id !== me && vc === voice.channel
-        ? `<input type="range" class="vol" min="0" max="100" value="${vol}" data-vol="${esc(id)}" title="${esc(m.name)}'s volume">` : ''
-      const icons = `${m.deaf ? '<span class="ic" title="Deafened">deaf</span>' : m.muted ? '<span class="ic" title="Muted">muted</span>' : ''}${m.cam ? '<span class="ic">cam</span>' : ''}${m.screen ? '<span class="ic">screen</span>' : ''}`
-      return `<div class="person ${m.speaking ? 'speaking' : ''}" data-person="${esc(id)}"><span class="avatar">${esc(initial(m.name))}</span><span class="pname">${esc(m.name)}${id === me ? ' (you)' : ''}</span>${icons}${slider}</div>`
-    }).join('')
-    return `<div class="vroom"><button class="chan voice ${vc === voice.channel ? 'active' : ''}" data-voice="${esc(vc)}" ${full && vc !== voice.channel ? 'disabled title="This room is full (6 people)"' : ''}><span class="spk">&#9834;</span>${esc(vc)}<span class="count muted small">${people.length ? `${people.length}/${VOICE_CAP}` : ''}</span></button>${rows}</div>`
-  }).join('')
-  $('voiceList').querySelectorAll('[data-voice]').forEach(b => { b.onclick = () => joinVoice(b.dataset.voice) })
-  $('voiceList').querySelectorAll('[data-vol]').forEach(s => {
+  const people = Object.entries(all).sort((a, b) => a[1].name.localeCompare(b[1].name))
+  let html = `<div class="node root ${selected === 'space' ? 'sel' : ''}" data-select="space"><span class="ic">${I.server}</span><b id="spaceName">${esc(code)}</b><span class="count">${people.length} online</span></div>`
+  for (const vc of lay.voice) {
+    const inside = people.filter(([, m]) => m.voice === vc)
+    const full = inside.length >= VOICE_CAP
+    html += `<div class="branch"><div class="node chan ${vc === voice.channel ? 'here' : ''} ${selected === `room:${vc}` ? 'sel' : ''} ${full ? 'full' : ''}" data-voice="${esc(vc)}" data-select="room:${esc(vc)}" title="Double-click to join"><span class="ic">${I.chan}</span><span class="cname">${esc(vc)}</span><span class="count">${inside.length ? `${inside.length}/${VOICE_CAP}` : ''}</span></div>`
+    html += inside.map(([id, m]) => personRow(id, m)).join('') + '</div>'
+  }
+  const idle = people.filter(([, m]) => !m.voice)
+  if (idle.length) {
+    html += `<div class="branch"><div class="node chan idle"><span class="ic">${I.idle}</span><span class="cname">Not in a room</span></div>${idle.map(([id, m]) => personRow(id, m)).join('')}</div>`
+  }
+  $('tree').innerHTML = html
+}
+// One handler on the whole tree, so clicks still land while the list redraws.
+$('tree').addEventListener('click', e => {
+  const n = e.target.closest('[data-select]')
+  if (!n) return
+  // On a phone there's no room for the info panel, so a tap on a room joins it.
+  if (n.dataset.voice && matchMedia('(max-width: 720px)').matches) return joinVoice(n.dataset.voice)
+  if (n.dataset.select !== selected) { selected = n.dataset.select; renderTree(); renderInfo() }
+})
+$('tree').addEventListener('dblclick', e => {
+  const n = e.target.closest('[data-voice]')
+  if (n) joinVoice(n.dataset.voice)
+})
+
+let draggingVol = false
+$('info').addEventListener('pointerdown', e => { if (e.target.matches('.vol')) draggingVol = true })
+window.addEventListener('pointerup', () => { if (draggingVol) { draggingVol = false; renderInfo() } })
+
+function renderInfo() {
+  if (!layout) return
+  const box = $('info')
+  if (draggingVol) return // don't redraw under a slider that's being dragged
+  const all = members()
+  let html = ''
+  if (selected.startsWith('room:')) {
+    const vc = selected.slice(5)
+    if (!(layout.get()?.voice || []).includes(vc)) { selected = 'space'; return renderInfo() }
+    const inside = Object.entries(all).filter(([, m]) => m.voice === vc)
+    const here = vc === voice.channel
+    html = `<div class="info-head">${I.chan}<b>${esc(vc)}</b></div>
+      <dl><dt>People</dt><dd>${inside.length} of ${VOICE_CAP}</dd>
+      <dt>In the room</dt><dd>${inside.map(([, m]) => esc(m.name)).join(', ') || 'Nobody yet'}</dd></dl>
+      <div class="row">${here
+        ? '<button type="button" id="infoLeave">Leave room</button>'
+        : `<button type="button" class="primary" id="infoJoin" ${inside.length >= VOICE_CAP ? 'disabled' : ''}>Join room</button>`}</div>
+      <p class="muted small">${here ? 'Room chat is in the tab below.' : 'Double-click a room in the list to join it.'}</p>`
+  } else if (selected.startsWith('person:')) {
+    const id = selected.slice(7)
+    const m = all[id]
+    if (!m) { selected = 'space'; return renderInfo() }
+    const status = m.deaf ? 'Speakers muted' : m.muted ? 'Mic muted' : m.speaking ? 'Talking' : m.voice ? 'Listening' : 'Not in a room'
+    const vol = Math.round((settings.volumes[id] ?? 1) * 100)
+    html = `<div class="info-head">${I.idle}<b>${esc(m.name)}</b>${id === me ? '<span class="you">you</span>' : ''}</div>
+      <dl><dt>Room</dt><dd>${esc(m.voice || 'None')}</dd><dt>Status</dt><dd>${status}</dd>
+      ${m.cam || m.screen ? `<dt>Sharing</dt><dd>${m.cam ? 'Camera' : 'Screen'}</dd>` : ''}</dl>
+      ${id !== me ? `<label>Volume for ${esc(m.name)} <span class="vol-row"><input type="range" class="vol" min="0" max="100" value="${vol}" data-vol="${esc(id)}"><span class="muted small" id="volVal">${vol}%</span></span></label>` : ''}
+      ${id !== me && m.voice ? '<div class="row"><button type="button" id="infoObs">Copy OBS link for this person</button></div>' : ''}`
+  } else {
+    html = `<div class="info-head">${I.server}<b>${esc(code)}</b></div>
+      <dl><dt>Online</dt><dd>${Object.keys(all).length}</dd><dt>Rooms</dt><dd>${(layout.get()?.voice || []).length}, up to ${VOICE_CAP} people each</dd>
+      <dt>You</dt><dd>${esc(settings.name)}${voice.channel ? `, in ${esc(voice.channel)}` : ''}</dd></dl>
+      <div class="row"><button type="button" id="infoInvite">Copy invite link</button></div>
+      <p class="muted small">Double-click a room to join it. Anyone with the space code can come in.</p>`
+  }
+  box.innerHTML = html
+  if ($('infoJoin')) $('infoJoin').onclick = () => joinVoice(selected.slice(5))
+  if ($('infoLeave')) $('infoLeave').onclick = leaveVoice
+  if ($('infoInvite')) $('infoInvite').onclick = invite
+  if ($('infoObs')) $('infoObs').onclick = e => {
+    const id = selected.slice(7)
+    copy(obsLink({voice: all[id].voice, show: 'person', person: id, owner: me}), e.target, 'Copy OBS link for this person')
+  }
+  box.querySelectorAll('[data-vol]').forEach(s => {
     s.oninput = () => {
       settings.volumes[s.dataset.vol] = Number(s.value) / 100
+      $('volVal').textContent = `${s.value}%`
       saveSettings()
       applyVolumes()
     }
   })
-
-  const online = Object.entries(all).filter(([, m]) => !m.voice)
-  $('onlineList').innerHTML = online.map(([id, m]) =>
-    `<div class="person"><span class="avatar">${esc(initial(m.name))}</span><span class="pname">${esc(m.name)}${id === me ? ' (you)' : ''}</span></div>`).join('') || '<div class="muted small pad">Everyone is in voice</div>'
 }
 
-function renderMe() {
-  $('meName').textContent = settings.name
-  $('meAvatar').textContent = initial(settings.name)
-  $('meRow').classList.toggle('speaking', voice.gateOpen && !voice.muted && !!voice.channel)
-  $('meMode').textContent = settings.mode === 'ptt' ? `Push to talk (${keyLabel(settings.pttKey)})` : 'Voice activity'
+function renderToolbar() {
+  tool('muteBtn', voice.muted ? I.micOff : I.mic, voice.muted ? 'Unmute' : 'Mute')
+  tool('deafBtn', voice.deaf ? I.headOff : I.head, voice.deaf ? 'Undeafen' : 'Deafen')
+  tool('pttBtn', I.mic, 'Hold to talk')
+  tool('camBtn', I.cam, 'Camera')
+  tool('screenBtn', I.screen, 'Screen')
+  tool('leaveVoiceBtn', I.leave, 'Leave')
+  tool('addVoice', I.add, 'New room')
+  tool('inviteBtn', I.link, 'Invite')
+  tool('obsBtn', I.obs, 'OBS')
+  tool('settingsBtn', I.gear, 'Settings')
   $('muteBtn').classList.toggle('on', voice.muted)
-  $('muteBtn').textContent = voice.muted ? 'Unmute' : 'Mute'
   $('deafBtn').classList.toggle('on', voice.deaf)
-  $('deafBtn').textContent = voice.deaf ? 'Undeafen' : 'Deafen'
-  $('voiceBar').hidden = !voice.channel
-  $('voiceWhere').textContent = voice.channel ? `${voice.channel} / ${code}` : ''
+  $('pttBtn').hidden = settings.mode !== 'ptt'
   $('camBtn').classList.toggle('on', voice.videoKind === 'cam')
   $('screenBtn').classList.toggle('on', voice.videoKind === 'screen')
+  for (const id of ['camBtn', 'screenBtn', 'leaveVoiceBtn']) $(id).disabled = !voice.channel
+  $('statusText').textContent = `Connected to ${code}${voice.channel ? ` · in ${voice.channel}` : ' · not in a room'}`
+  $('statusLed').className = `led ${voice.channel ? 'on' : ''}`
+  $('meMode').textContent = settings.mode === 'ptt' ? `Push to talk (${keyLabel(settings.pttKey)})` : 'Voice activity'
 }
 
-async function addChannel(kind) {
-  const name = prompt(kind === 'text' ? 'New text channel name' : 'New voice room name')
-  const clean = kind === 'text' ? cleanChan(name) : cleanRoomName(name)
-  if (!clean) return
+async function addChannel() {
+  const name = cleanRoomName(prompt('New room name'))
+  if (!name) return
   await layout.set(prev => {
-    const list = prev[kind] || []
-    if (list.includes(clean) || list.length >= 20) return prev
-    return {...prev, [kind]: [...list, clean]}
+    const list = prev.voice || []
+    if (list.includes(name) || list.length >= 20) return prev
+    return {...prev, voice: [...list, name]}
   })
 }
-$('addText').onclick = () => addChannel('text')
-$('addVoice').onclick = () => addChannel('voice')
+$('addVoice').onclick = addChannel
 
 // ---------- voice ----------
 
@@ -380,10 +494,12 @@ function tick() {
       voice.gateOpen = speaking
       member?.set(prev => ({...prev, speaking}))
       renderTree()
-      renderMe()
     }
+    const pct = `${Math.min(100, (voice.level / 0.15) * 100)}%`
+    $('miniMeter').style.width = pct
+    $('miniMeter').classList.toggle('hot', wantOpen && voice.level > settings.threshold)
     if ($('settings').open) {
-      $('meterFill').style.width = `${Math.min(100, (voice.level / 0.15) * 100)}%`
+      $('meterFill').style.width = pct
       $('meterFill').classList.toggle('hot', voice.level > settings.threshold)
     }
   }
@@ -402,7 +518,9 @@ async function joinVoice(vc) {
   ctx()
   if (voice.channel) leaveVoiceSends()
   voice.channel = vc
+  selected = `room:${vc}`
   await member.set(prev => ({...prev, voice: vc}))
+  logEvent(`You joined ${vc}`)
   chime(true)
   syncSends()
   render()
@@ -418,10 +536,12 @@ function leaveVoiceSends() {
 
 async function leaveVoice() {
   if (!voice.channel) return
+  const was = voice.channel
   leaveVoiceSends()
   stopVideo()
   voice.channel = null
   await member.set(prev => ({...prev, voice: null, speaking: false, cam: false, screen: false}))
+  logEvent(`You left ${was}`)
   chime(false)
   render()
 }
@@ -500,7 +620,7 @@ function dropRemote(userId) {
 // ---------- camera and screen ----------
 
 async function startVideo(kind) {
-  if (!voice.channel) return toast('Join a voice room first')
+  if (!voice.channel) return toast('Join a room first')
   if (voice.videoKind === kind) return stopVideo()
   stopVideo()
   try {
@@ -582,6 +702,13 @@ async function setDeaf(deaf) {
 $('muteBtn').onclick = () => setMuted(!voice.muted)
 $('deafBtn').onclick = () => setDeaf(!voice.deaf)
 
+// The on-screen talk button, for phones and for anyone without a spare key.
+const pttOff = () => { voice.pttDown = false; $('pttBtn').classList.remove('on') }
+$('pttBtn').onpointerdown = e => { e.preventDefault(); voice.pttDown = true; $('pttBtn').classList.add('on'); $('pttBtn').setPointerCapture?.(e.pointerId) }
+$('pttBtn').onpointerup = pttOff
+$('pttBtn').onpointercancel = pttOff
+$('pttBtn').oncontextmenu = e => e.preventDefault()
+
 const typing = e => ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)
 let capturingKey = false
 window.addEventListener('keydown', e => {
@@ -591,7 +718,7 @@ window.addEventListener('keydown', e => {
     saveSettings()
     capturingKey = false
     $('pttKeyBtn').textContent = keyLabel(e.code)
-    renderMe()
+    renderToolbar()
     return
   }
   if (settings.mode === 'ptt' && e.code === settings.pttKey && !typing(e)) {
@@ -636,7 +763,7 @@ $('settingsBtn').onclick = async () => {
   $('settings').showModal()
 }
 $('pttKeyBtn').onclick = () => { capturingKey = true; $('pttKeyBtn').textContent = 'press a key…' }
-document.querySelectorAll('input[name=mode]').forEach(r => { r.onchange = () => { settings.mode = r.value; saveSettings(); renderMe() } })
+document.querySelectorAll('input[name=mode]').forEach(r => { r.onchange = () => { settings.mode = r.value; saveSettings(); renderToolbar() } })
 $('threshold').oninput = () => {
   settings.threshold = Number($('threshold').value)
   $('meterMark').style.left = `${(settings.threshold / 0.15) * 100}%`
@@ -681,21 +808,22 @@ $('obsBtn').onclick = () => { fillObs(); $('obsDialog').showModal() }
 $('obsRoom').onchange = fillObs
 document.querySelectorAll('[data-copy]').forEach(b => { b.onclick = () => copy($(b.dataset.copy).value, b) })
 
-async function copy(text, btn) {
+async function copy(text, btn, label = 'Copy') {
   await navigator.clipboard.writeText(text).catch(() => {})
   if (btn) {
     btn.textContent = 'Copied'
-    setTimeout(() => { btn.textContent = 'Copy' }, 1500)
+    setTimeout(() => { btn.textContent = label }, 1500)
   }
 }
-$('inviteBtn').onclick = e => { copy(appUrl('index.html', `#join=${code}`)); toast('Invite link copied') }
+function invite() { copy(appUrl('index.html', `#join=${code}`)); toast('Invite link copied') }
+$('inviteBtn').onclick = invite
 
 // ---------- start ----------
 
 $('nameInput').value = settings.name
 $('createBtn').onclick = () => enterSpace(newRoomCode())
-$('joinBtn').onclick = () => enterSpace($('codeInput').value)
-$('codeInput').onkeydown = e => { if (e.key === 'Enter') enterSpace($('codeInput').value) }
+$('joinBtn').onclick = () => $('codeInput').value.trim() ? enterSpace($('codeInput').value) : enterSpace(newRoomCode())
+$('codeInput').onkeydown = e => { if (e.key === 'Enter') $('joinBtn').click() }
 const hash = new URLSearchParams(location.hash.slice(1))
 const preset = hash.get('join') || hash.get('space')
 if (preset) $('codeInput').value = cleanCode(preset)

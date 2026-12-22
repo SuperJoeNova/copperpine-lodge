@@ -8,109 +8,123 @@
   <link rel="stylesheet" href="./src/style.css">
 </head>
 <body>
-  <!-- Lobby: pick a name, start or join a space -->
+  <!-- Connect window: pick a name, start or join a space -->
   <main id="lobby" class="lobby">
-    <section class="card">
-      <div class="brand"><img src="./icon.svg" alt="" class="logo"><div><span class="copper">CopperPine</span> <span class="product">Lodge</span></div></div>
-      <h1>Voice rooms for you and your people</h1>
-      <p class="muted">Drop into a voice room, talk, chat, share a screen. No accounts, no server, nothing in the way.</p>
-      <label>Your name <input id="nameInput" maxlength="32" placeholder="Joe"></label>
-      <div class="row">
-        <button id="createBtn" class="primary">Start a new space</button>
-        <span class="muted">or</span>
-        <input id="codeInput" class="grow" placeholder="space code, like copper-pine-1234">
-        <button id="joinBtn">Join</button>
+    <section class="connect">
+      <div class="connect-title"><img src="./icon.svg" alt="" class="logo"><span><b class="copper">CopperPine</b> Lodge</span></div>
+      <div class="connect-body">
+        <label>Nickname <input id="nameInput" maxlength="32" placeholder="Joe"></label>
+        <label>Space code <input id="codeInput" placeholder="leave empty to start a new space"></label>
+        <div class="row end">
+          <button id="createBtn">New space</button>
+          <button id="joinBtn" class="primary">Connect</button>
+        </div>
+        <div id="recentWrap" hidden>
+          <div class="section-label">Recent spaces</div>
+          <div id="recentList" class="recent"></div>
+        </div>
+        <p id="lobbyError" class="error" hidden></p>
       </div>
-      <div id="recentWrap" hidden>
-        <h3>Your spaces</h3>
-        <div id="recentList" class="recent"></div>
-      </div>
-      <p id="lobbyError" class="error" hidden></p>
+      <div class="connect-foot muted">Voice rooms for up to 6, text chat and an OBS add-on. No accounts, no server.</div>
     </section>
   </main>
 
   <!-- The app -->
   <div id="app" class="app" hidden>
-    <aside class="sidebar">
-      <div class="space-head">
+    <header class="toolbar">
+      <div class="tb-group">
         <img src="./icon.svg" alt="" class="logo small">
-        <div class="space-name" id="spaceName">Space</div>
-        <button id="inviteBtn" class="icon-btn" title="Copy invite link">Invite</button>
+        <span class="tb-title"><b class="copper">Lodge</b></span>
       </div>
-
-      <div class="tree">
-        <div class="tree-head"><span>Text</span><button class="add" id="addText" title="Add a text channel">+</button></div>
-        <div id="textList"></div>
-        <div class="tree-head"><span>Voice</span><button class="add" id="addVoice" title="Add a voice room">+</button></div>
-        <div id="voiceList"></div>
-        <div class="tree-head"><span>Online</span></div>
-        <div id="onlineList" class="online"></div>
+      <div class="tb-sep"></div>
+      <div class="tb-group">
+        <button id="muteBtn" class="tool" title="Mute your mic (M)"></button>
+        <button id="deafBtn" class="tool" title="Mute your speakers (D)"></button>
+        <button id="pttBtn" class="tool ptt" title="Hold to talk" hidden></button>
       </div>
-
-      <div id="voiceBar" class="voice-bar" hidden>
-        <div class="voice-status"><span class="dot ok"></span><div><b>Voice connected</b><div class="muted small" id="voiceWhere"></div></div></div>
-        <div class="voice-actions">
-          <button id="camBtn" title="Camera">Camera</button>
-          <button id="screenBtn" title="Share a window or screen">Screen</button>
-          <button id="leaveVoiceBtn" class="danger" title="Leave voice">Leave</button>
-        </div>
+      <div class="tb-sep"></div>
+      <div class="tb-group">
+        <button id="camBtn" class="tool" title="Camera"></button>
+        <button id="screenBtn" class="tool" title="Share a window or screen"></button>
+        <button id="leaveVoiceBtn" class="tool" title="Leave the room"></button>
       </div>
-
-      <div class="me-bar">
-        <div class="me" id="meRow"><span class="avatar" id="meAvatar">J</span><div><b id="meName">You</b><div class="muted small" id="meMode">Voice activity</div></div></div>
-        <button id="muteBtn" class="icon-btn" title="Mute (M)">Mute</button>
-        <button id="deafBtn" class="icon-btn" title="Deafen (D)">Deafen</button>
-        <button id="settingsBtn" class="icon-btn" title="Settings">Settings</button>
+      <div class="tb-sep"></div>
+      <div class="tb-group">
+        <button id="addVoice" class="tool" title="New room"></button>
+        <button id="inviteBtn" class="tool" title="Copy invite link"></button>
+        <button id="obsBtn" class="tool" title="OBS add-on"></button>
       </div>
-    </aside>
+      <div class="spacer"></div>
+      <button id="settingsBtn" class="tool" title="Settings"></button>
+    </header>
 
-    <main class="main">
-      <header class="chan-head"><span class="hash">#</span><span id="chanName">general</span><div class="spacer"></div><button id="obsBtn">OBS add-on</button></header>
-      <section id="videoGrid" class="video-grid" hidden></section>
-      <section id="messages" class="messages"></section>
-      <form id="composer" class="composer"><input id="msgInput" maxlength="2000" placeholder="Message #general" autocomplete="off"><button>Send</button></form>
-    </main>
+    <section class="pane tree-pane">
+      <div id="tree" class="tree"></div>
+    </section>
+
+    <section class="pane info-pane">
+      <div id="videoGrid" class="video-grid" hidden></div>
+      <div id="info" class="info"></div>
+    </section>
+
+    <section class="pane chat-pane">
+      <div class="tabs" id="tabs"></div>
+      <div id="messages" class="log"></div>
+      <form id="composer" class="composer"><input id="msgInput" maxlength="2000" placeholder="Type a message" autocomplete="off"><button>Send</button></form>
+    </section>
+
+    <footer class="statusbar">
+      <span class="led" id="statusLed"></span>
+      <span id="statusText">Connected</span>
+      <div class="spacer"></div>
+      <span id="meMode" class="muted"></span>
+      <div class="mini-meter" title="Your mic level"><div id="miniMeter"></div></div>
+    </footer>
   </div>
 
   <!-- Settings -->
   <dialog id="settings" class="modal">
     <form method="dialog" class="modal-body">
-      <h2>Settings</h2>
-      <label>Your name <input id="setName" maxlength="32"></label>
-      <label>Microphone <select id="micSelect"></select></label>
-      <label>Speaker <select id="speakerSelect"></select></label>
-      <fieldset>
-        <legend>Talk with</legend>
-        <label class="check"><input type="radio" name="mode" value="vad" checked> Voice activity</label>
-        <label class="check"><input type="radio" name="mode" value="ptt"> Push to talk <button type="button" id="pttKeyBtn" class="key">`</button></label>
-      </fieldset>
-      <label>Sensitivity <span class="muted small">(the bar turns copper when you'd be heard)</span>
-        <input type="range" id="threshold" min="0.002" max="0.15" step="0.002">
-        <div class="meter"><div id="meterFill"></div><div id="meterMark"></div></div>
-      </label>
-      <label class="check"><input type="checkbox" id="noiseFilter" checked> Noise filter and echo cancel (turn off for a good studio mic)</label>
-      <label class="check"><input type="checkbox" id="joinSounds" checked> Sounds when people join or leave your room</label>
-      <p class="muted small">Push to talk works while this tab is in front. The desktop app will make it work while a game is in front.</p>
-      <div class="row end"><button class="primary" value="ok">Done</button></div>
+      <div class="modal-title">Settings</div>
+      <div class="modal-content">
+        <label>Nickname <input id="setName" maxlength="32"></label>
+        <label>Microphone <select id="micSelect"></select></label>
+        <label>Speaker <select id="speakerSelect"></select></label>
+        <fieldset>
+          <legend>Talk with</legend>
+          <label class="check"><input type="radio" name="mode" value="vad" checked> Voice activity</label>
+          <label class="check"><input type="radio" name="mode" value="ptt"> Push to talk <button type="button" id="pttKeyBtn" class="key">`</button></label>
+        </fieldset>
+        <label>Sensitivity <span class="muted small">(the bar turns copper when you'd be heard)</span>
+          <input type="range" id="threshold" min="0.002" max="0.15" step="0.002">
+          <div class="meter"><div id="meterFill"></div><div id="meterMark"></div></div>
+        </label>
+        <label class="check"><input type="checkbox" id="noiseFilter" checked> Noise filter and echo cancel (turn off for a good studio mic)</label>
+        <label class="check"><input type="checkbox" id="joinSounds" checked> Sounds when people join or leave your room</label>
+        <p class="muted small">Push to talk works while this tab is in front, or hold the talk button. The desktop app will make the key work while a game is in front.</p>
+      </div>
+      <div class="modal-foot"><button class="primary" value="ok">OK</button></div>
     </form>
   </dialog>
 
   <!-- OBS add-on links -->
   <dialog id="obsDialog" class="modal">
     <form method="dialog" class="modal-body">
-      <h2>OBS add-on</h2>
-      <p class="muted small">In OBS, add a <b>Browser</b> source and paste one of these links. Tick <b>Control audio via OBS</b> for the ones with sound. Your own mic stays on your normal OBS mic source, so it's never doubled.</p>
-      <label>Voice room <select id="obsRoom"></select></label>
-      <h3>Who's talking overlay</h3>
-      <p class="muted small">Names light up copper when someone talks. No sound. 400 × 600 works well.</p>
-      <div class="copy-row"><input id="obsOverlay" readonly><button type="button" data-copy="obsOverlay">Copy</button></div>
-      <h3>Everyone's voice in one source</h3>
-      <p class="muted small">Everyone in the room except you, as one audio source.</p>
-      <div class="copy-row"><input id="obsRoomAudio" readonly><button type="button" data-copy="obsRoomAudio">Copy</button></div>
-      <h3>One person, clean</h3>
-      <p class="muted small">Their voice on its own, plus their camera or screen when they share it. 1920 × 1080.</p>
-      <div id="obsPeople" class="obs-people"></div>
-      <div class="row end"><button class="primary" value="ok">Done</button></div>
+      <div class="modal-title">OBS add-on</div>
+      <div class="modal-content">
+        <p class="muted small">In OBS, add a <b>Browser</b> source and paste one of these links. Tick <b>Control audio via OBS</b> for the ones with sound. Your own mic stays on your normal OBS mic source, so it's never doubled.</p>
+        <label>Room <select id="obsRoom"></select></label>
+        <div class="section-label">Who's talking overlay</div>
+        <p class="muted small">Names light up copper when someone talks. No sound. 400 × 600 works well.</p>
+        <div class="copy-row"><input id="obsOverlay" readonly><button type="button" data-copy="obsOverlay">Copy</button></div>
+        <div class="section-label">Everyone's voice in one source</div>
+        <p class="muted small">Everyone in the room except you, as one audio source.</p>
+        <div class="copy-row"><input id="obsRoomAudio" readonly><button type="button" data-copy="obsRoomAudio">Copy</button></div>
+        <div class="section-label">One person, clean</div>
+        <p class="muted small">Their voice on its own, plus their camera or screen when they share it. 1920 × 1080.</p>
+        <div id="obsPeople" class="obs-people"></div>
+      </div>
+      <div class="modal-foot"><button class="primary" value="ok">OK</button></div>
     </form>
   </dialog>
 

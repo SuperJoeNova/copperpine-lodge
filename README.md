@@ -1,12 +1,13 @@
 # CopperPine Lodge
 
 A small hangout app built around voice, like the old TeamSpeak with today's polish.
-One space, voice rooms you drop into, text channels, and a simple OBS add-on.
+One space with a channel tree: rooms, and who's in each, with a chat log under it and a simple OBS add-on.
 
 - **Voice rooms:** up to 6 people each. Push to talk or voice activity, a volume slider
   for each person, mute and deafen, a noise filter, and join and leave sounds.
-- **Text channels:** chat with links. People who join late get the earlier messages,
-  and each computer keeps its own copy.
+- **Chat:** a tab for the whole space and one for your room. People who join late get
+  the earlier messages, and each computer keeps its own copy.
+- **On a phone:** tap a room to join, and hold the Talk button in push-to-talk mode.
 - **Camera and screen share** inside a voice room.
 - **No accounts and no server:** everyone connects straight to each other. Free public
   relays only introduce people; voice, video and chat never pass through them.
@@ -14,7 +15,7 @@ One space, voice rooms you drop into, text channels, and a simple OBS add-on.
 
 ## OBS add-on
 
-Click **OBS add-on** in the app, then paste a link into OBS as a **Browser** source:
+Click **OBS** in the toolbar, then paste a link into OBS as a **Browser** source:
 
 - **Who's talking overlay:** names light up copper when someone talks. No sound.
 - **Everyone's voice in one source:** everyone in the room except you.
