@@ -27,15 +27,13 @@ OBS mic source, so it's never doubled.
 ## Install on Linux (updates itself)
 
 ```fish
-sudo pacman -S --needed git nodejs npm github-cli
-gh auth login
-gh repo clone SuperJoeNova/copperpine-lodge ~/.local/share/copperpine-lodge
+sudo pacman -S --needed git nodejs npm
+git clone https://github.com/SuperJoeNova/copperpine-lodge ~/.local/share/copperpine-lodge
 bash ~/.local/share/copperpine-lodge/scripts/install.sh
 lodge
 ```
 
-`gh auth login` is only needed while the repo is private. After that, open
-**CopperPine Lodge** from the app menu, or run `lodge`.
+After that, open **CopperPine Lodge** from the app menu, or run `lodge`.
 
 While Lodge is open it checks GitHub every 2 minutes. When there's a new version it
 downloads and builds it. On the connect screen Lodge reloads by itself; inside a space a
