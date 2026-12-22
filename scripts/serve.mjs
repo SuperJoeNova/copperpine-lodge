@@ -6,7 +6,7 @@ import http from 'node:http'
 import {readFile, stat, rm, rename} from 'node:fs/promises'
 import {existsSync} from 'node:fs'
 import {extname, join, normalize, resolve, dirname} from 'node:path'
-import {execFile} from 'node:child_process'
+import {execFile, spawn} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
 
 const appDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -23,7 +23,7 @@ const types = {
 const log = (...a) => console.log(new Date().toLocaleTimeString(), ...a)
 
 const onceOnly = process.argv.includes('--update-once')
-if (!onceOnly) http.createServer(async (req, res) => {
+const server = onceOnly ? null : http.createServer(async (req, res) => {
   try {
     let path = decodeURIComponent(new URL(req.url, 'http://x').pathname)
     if (path === '/') path = '/index.html'
@@ -54,8 +54,11 @@ async function update() {
     const there = await run('git', ['rev-parse', '@{u}'])
     if (here === there && existsSync(join(dist, 'index.html'))) return
     if (here !== there) {
-      const lockChanged = (await run('git', ['diff', '--name-only', here, there])).split('\n').includes('package-lock.json')
-      await run('git', ['merge', '--ff-only', '--quiet', '@{u}'])
+      const changed = (await run('git', ['diff', '--name-only', here, there])).split('\n')
+      var runnerChanged = changed.includes('scripts/serve.mjs')
+      const lockChanged = changed.includes('package-lock.json')
+      // This copy is managed by Lodge, so it always matches GitHub exactly.
+      await run('git', ['reset', '--hard', '--quiet', '@{u}'])
       log('Pulled', (await run('git', ['log', '-1', '--format=%h %s'])))
       if (lockChanged || !existsSync(join(appDir, 'node_modules'))) await run('npm', ['ci', '--no-audit', '--no-fund'])
     }
@@ -67,6 +70,14 @@ async function update() {
     await rename(next, dist)
     await rm(old, {recursive: true, force: true})
     log('New version built')
+    if (runnerChanged && server) {
+      // The runner itself changed: start the new one in our place.
+      log('Restarting with the new runner')
+      server.close(() => {
+        spawn(process.execPath, [fileURLToPath(import.meta.url)], {detached: true, stdio: 'inherit', env: process.env}).unref()
+        process.exit(0)
+      })
+    }
   } catch (e) {
     log('Update check failed:', e.message.split('\n')[0])
   } finally {
