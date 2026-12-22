@@ -1,0 +1,49 @@
+# CopperPine Lodge
+
+A small hangout app built around voice, like the old TeamSpeak with today's polish.
+One space, voice rooms you drop into, text channels, and a simple OBS add-on.
+
+- **Voice rooms:** up to 6 people each. Push to talk or voice activity, a volume slider
+  for each person, mute and deafen, a noise filter, and join and leave sounds.
+- **Text channels:** chat with links. People who join late get the earlier messages,
+  and each computer keeps its own copy.
+- **Camera and screen share** inside a voice room.
+- **No accounts and no server:** everyone connects straight to each other. Free public
+  relays only introduce people; voice, video and chat never pass through them.
+  Add `?relay=wss://your-host` to a link to use your own relay (`npm run relay` starts one).
+
+## OBS add-on
+
+Click **OBS add-on** in the app, then paste a link into OBS as a **Browser** source:
+
+- **Who's talking overlay:** names light up copper when someone talks. No sound.
+- **Everyone's voice in one source:** everyone in the room except you.
+- **One person, clean:** one person's voice, plus their camera or screen when they share it.
+
+Tick **Control audio via OBS** for the ones with sound. Your own mic stays on your normal
+OBS mic source, so it's never doubled.
+
+## Run it on your computer (Arch Linux)
+
+```fish
+sudo pacman -S --needed nodejs npm
+cd copperpine-lodge
+npm install
+npm run dev
+```
+
+Then open http://localhost:5173. Keyboard: M mutes, D deafens, ` is push to talk (change it in Settings).
+
+## Build for a website
+
+```fish
+npm run build
+```
+
+The `dist` folder is a plain static site (GitHub Pages works).
+
+## Not in this version yet
+
+- Push to talk only works while the Lodge tab is in front. The desktop app will fix that.
+- A relay (TURN) server for strict networks that block direct connections.
+- More than 6 people in one voice room (needs a small server).

@@ -1,0 +1,24 @@
+{
+  "name": "copperpine-lodge",
+  "version": "1.0.0",
+  "description": "CopperPine Lodge: a small, voice-first hangout app (TeamSpeak-style) with an OBS add-on",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "vite build",
+    "preview": "vite preview --host",
+    "relay": "node server/relay.mjs"
+  },
+  "keywords": [],
+  "author": "CopperPine Collective",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@trystero-p2p/ws-relay": "^0.27.0",
+    "trystero": "^0.27.0",
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "vite": "^8.4.5"
+  },
+  "private": true,
+  "type": "module"
+}
