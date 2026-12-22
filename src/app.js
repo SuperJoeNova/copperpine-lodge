@@ -1,4 +1,6 @@
 import {openRoom, newRoomCode, cleanCode, appUrl} from './room.js'
+import {loadProfile, saveProfile, normalizeProfile, normalizeChat, applyLook, localAsset, acceptAsset, chatStyle, nameStyle, cardHtml} from './profile.js'
+import {openEditor} from './editor.js'
 
 const $ = id => document.getElementById(id)
 const VOICE_CAP = 6
@@ -8,7 +10,7 @@ const HISTORY_CAP = 300
 
 const settings = Object.assign({
   name: '', mic: '', speaker: '', mode: 'vad', pttKey: 'Backquote', threshold: 0.02,
-  noise: true, sounds: true, volumes: {}, recent: []
+  noise: true, sounds: true, volumes: {}, recent: [], ownerStyle: true, owned: []
 }, JSON.parse(localStorage.getItem('lodge.settings') || '{}'))
 const saveSettings = () => localStorage.setItem('lodge.settings', JSON.stringify(settings))
 
@@ -29,7 +31,8 @@ const I = {
   gear: svg('<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>'),
   server: svg('<rect x="4" y="4" width="16" height="7" rx="1.5"/><rect x="4" y="13" width="16" height="7" rx="1.5"/><path d="M8 7.5h.01M8 16.5h.01"/>'),
   chan: svg('<path d="M4 5h16v11H9l-5 4z"/>'),
-  idle: svg('<circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/>')
+  idle: svg('<circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/>'),
+  profile: svg('<circle cx="10" cy="8" r="3.5"/><path d="M3 20a7 7 0 0 1 11-5.7"/><path d="M18 13l1.2 2.5 2.8.4-2 1.9.5 2.7-2.5-1.3-2.5 1.3.5-2.7-2-1.9 2.8-.4z"/>')
 }
 const tool = (id, icon, label) => { $(id).innerHTML = `${icon}<span class="tl">${label}</span>` }
 
@@ -47,6 +50,87 @@ const messages = new Map() // chat key -> [{id, ch, from, name, text, ts}]
 const events = [] // local "Sam joined Lounge" lines for the space tab
 const unread = new Set()
 let historyAsked = false
+
+// ---------- profiles and looks ----------
+
+let profile = loadProfile() // this computer's own profile, see profile.js
+let profileState = null // everyone's public profile in the space
+let theme = null // shared: the space owner's look {ownerPid, ownerName, look, css}
+let previewing = null // the editor's draft while it's open
+let plainNow = false // Ctrl+Shift+L: show your own look in someone else's space for a while
+
+const publicProfile = () => {
+  const {pid, status, about, avatar, chat, look} = profile
+  return {pid, status, about, avatar, chat, look}
+}
+const profileOf = id => (id === me ? publicProfile() : normalizeProfile(profileState?.get(id)))
+const ownerUserId = () => {
+  const pid = theme?.get()?.ownerPid
+  if (!pid) return null
+  if (pid === profile.pid) return me
+  return Object.entries(profileState?.getAll() || {}).find(([, p]) => p?.pid === pid)?.[0] || null
+}
+const spaceTheme = () => {
+  const t = theme?.get()
+  if (!t || typeof t !== 'object' || !t.ownerPid) return null
+  const n = normalizeProfile({look: t.look, css: t.css})
+  return {ownerPid: String(t.ownerPid).slice(0, 16), ownerName: cleanName(t.ownerName), look: n.look, css: n.css}
+}
+
+function currentLook() {
+  if (previewing) return {look: previewing.look, css: previewing.css, from: me}
+  const t = spaceTheme()
+  if (room && t && settings.ownerStyle && !plainNow) return {look: t.look, css: t.css, from: ownerUserId()}
+  return {look: profile.look, css: profile.css, from: me}
+}
+function refreshLook() {
+  const c = currentLook()
+  applyLook({look: c.look, css: c.css, url: ref => localAsset(ref) || (askAsset(ref, c.from), null)})
+}
+
+// Pictures (backgrounds, cursors) are fetched from the person who has them, once.
+const askedAssets = new Map() // ref -> time asked
+async function askAsset(ref, prefer) {
+  if (!room || !act.asset || !ref) return
+  if (Date.now() - (askedAssets.get(ref) || 0) < 60_000) return
+  askedAssets.set(ref, Date.now())
+  const others = Object.keys(member?.getAll() || {}).filter(id => id !== me && id !== prefer)
+  const order = [prefer, ...others].filter(id => id && id !== me)
+  for (const target of order) {
+    try {
+      const data = await act.asset.request(ref, {target, timeoutMs: 20000})
+      if (typeof data === 'string' && await acceptAsset(ref, data)) {
+        refreshLook()
+        return
+      }
+    } catch {}
+  }
+}
+
+async function publishTheme() {
+  if (!theme || !settings.owned.includes(code)) return
+  try { await theme.set({ownerPid: profile.pid, ownerName: settings.name, look: profile.look, css: profile.css}) } catch (err) { toast(`Couldn't share your look: ${err.message}`) }
+}
+
+function editProfile() {
+  openEditor({
+    profile,
+    name: room ? settings.name : cleanName($('nameInput').value || settings.name),
+    onPreview: draft => { previewing = draft; refreshLook() },
+    onClose: () => { previewing = null; refreshLook() },
+    onSave: async p => {
+      previewing = null
+      profile = {...p, pid: profile.pid}
+      if (!saveProfile(profile)) toast("Your pictures are too big to keep on this computer. Try smaller ones.")
+      refreshLook()
+      if (room) {
+        await profileState?.set(publicProfile()).catch(err => toast(`Couldn't share your profile: ${err.message}`))
+        await publishTheme()
+        render()
+      }
+    }
+  })
+}
 
 const voice = {
   channel: null,
@@ -139,9 +223,10 @@ function lobbyError(msg) {
   $('lobbyError').hidden = false
 }
 
-async function enterSpace(rawCode) {
+async function enterSpace(rawCode, {own = false} = {}) {
   code = cleanCode(rawCode)
   if (!code) return lobbyError('Type a space code, or press New space.')
+  if (own) settings.owned = [code, ...settings.owned.filter(c => c !== code)].slice(0, 30)
   settings.name = cleanName($('nameInput').value || settings.name)
   settings.recent = [code, ...settings.recent.filter(c => c !== code)].slice(0, 6)
   saveSettings()
@@ -163,8 +248,23 @@ async function enterSpace(rawCode) {
   layout = room.makeState('layout', {voice: ['Lounge', 'Gaming', 'AFK']})
   act.msg = room.makeAction('msg')
   act.history = room.makeAction('history', {kind: 'request'})
+  act.asset = room.makeAction('asset', {kind: 'request'})
+  act.asset.onRequest(ref => (typeof ref === 'string' ? localAsset(ref) : null) || null)
+  profileState = room.makeUserState('profile', null, {maxBytes: 40000})
+  theme = room.makeState('theme', null, {
+    maxBytes: 24000,
+    // Once a space has an owner, only that owner's profile can restyle it.
+    validate: (next, {prev}) => !prev?.ownerPid || next?.ownerPid === prev.ownerPid
+  })
 
   await member.set({role: 'member', name: settings.name, voice: null, muted: false, deaf: false, speaking: false, cam: false, screen: false})
+  await profileState.set(publicProfile()).catch(() => {})
+  profileState.onChange((value, c) => {
+    if (!c.self && value?.pid && value.pid === theme.get()?.ownerPid) refreshLook()
+    render()
+  }, {replay: true})
+  theme.onChange(() => { refreshLook(); render() }, {replay: true})
+  publishTheme()
   logEvent(`You connected to ${code}`)
 
   member.onChange((value, c) => {
@@ -249,7 +349,7 @@ function addMessage(m, {quiet = false, noSave = false} = {}) {
   const ch = cleanKey(m.ch)
   const list = messages.get(ch) || []
   if (list.some(x => x.id === m.id)) return
-  list.push({id: String(m.id).slice(0, 64), ch, from: String(m.from || ''), name: cleanName(m.name), text: m.text.slice(0, 2000), ts: Number(m.ts) || Date.now()})
+  list.push({id: String(m.id).slice(0, 64), ch, from: String(m.from || ''), name: cleanName(m.name), text: m.text.slice(0, 2000), ts: Number(m.ts) || Date.now(), style: normalizeChat(m.style)})
   list.sort((a, b) => a.ts - b.ts)
   if (list.length > HISTORY_CAP) list.splice(0, list.length - HISTORY_CAP)
   messages.set(ch, list)
@@ -288,7 +388,7 @@ function renderMessages() {
     const time = `<span class="ts">[${esc(clock(m.ts))}]</span>`
     if (m.kind === 'event') return `<div class="line event">${time} ${esc(m.text)}</div>`
     const body = esc(m.text).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>')
-    return `<div class="line">${time} <b class="who ${m.from === me ? 'mine' : ''}">&lt;${esc(m.name)}&gt;</b> <span class="text">${body}</span></div>`
+    return `<div class="line">${time} <b class="who ${m.from === me ? 'mine' : ''}" style="${nameStyle(m.style)}">&lt;${esc(m.name)}&gt;</b> <span class="text" style="${chatStyle(m.style)}">${body}</span></div>`
   }).join('') || `<div class="line event">Nothing here yet.</div>`
   box.scrollTop = box.scrollHeight
 }
@@ -297,7 +397,7 @@ $('composer').onsubmit = e => {
   e.preventDefault()
   const text = $('msgInput').value.trim().slice(0, 2000)
   if (!text || !room) return
-  const m = {id: crypto.randomUUID(), ch: tab, text, ts: Date.now(), name: settings.name}
+  const m = {id: crypto.randomUUID(), ch: tab, text, ts: Date.now(), name: settings.name, style: normalizeChat(profile.chat)}
   act.msg.send(m)
   addMessage({...m, from: me})
   $('msgInput').value = ''
@@ -317,7 +417,10 @@ function personRow(id, m) {
   const state = m.deaf ? 'deaf' : m.muted ? 'muted' : m.speaking ? 'speaking' : ''
   const icon = m.deaf ? I.headOff : m.muted ? I.micOff : `<span class="led-dot"></span>`
   const tags = `${m.cam ? `<span class="tag" title="Camera on">${I.cam}</span>` : ''}${m.screen ? `<span class="tag" title="Sharing a screen">${I.screen}</span>` : ''}`
-  return `<div class="node person ${state} ${selected === `person:${id}` ? 'sel' : ''}" data-person="${esc(id)}" data-select="person:${esc(id)}" title="${esc(m.name)}${m.muted ? ' (mic muted)' : ''}${m.deaf ? ' (speakers muted)' : ''}"><span class="st">${icon}</span><span class="pname">${esc(m.name)}</span>${id === me ? '<span class="you">you</span>' : ''}${tags}</div>`
+  const p = profileOf(id)
+  const face = p.avatar ? `<img class="mini-avatar" src="${p.avatar}" alt="">` : ''
+  const color = state === '' ? nameStyle(p.chat) : ''
+  return `<div class="node person ${state} ${selected === `person:${id}` ? 'sel' : ''}" data-person="${esc(id)}" data-select="person:${esc(id)}" title="${esc(m.name)}${p.status ? ` · ${esc(p.status)}` : ''}${m.muted ? ' (mic muted)' : ''}${m.deaf ? ' (speakers muted)' : ''}"><span class="st">${icon}</span>${face}<span class="pname" style="${color}">${esc(m.name)}</span>${id === me ? '<span class="you">you</span>' : ''}${tags}</div>`
 }
 
 function renderTree() {
@@ -355,6 +458,22 @@ let draggingVol = false
 $('info').addEventListener('pointerdown', e => { if (e.target.matches('.vol')) draggingVol = true })
 window.addEventListener('pointerup', () => { if (draggingVol) { draggingVol = false; renderInfo() } })
 
+function styledBy() {
+  const t = spaceTheme()
+  if (!t) return ''
+  if (t.ownerPid === profile.pid) return '<p class="muted small styled-by">This is your space, so it wears your look. Change it with Profile in the toolbar.</p>'
+  const showing = settings.ownerStyle && !plainNow
+  return `<p class="muted small styled-by">Styled by ${esc(t.ownerName)}. <a href="#" id="infoOwnLook">${showing ? 'Show my own look instead' : `Show ${esc(t.ownerName)}'s look`}</a></p>`
+}
+
+function toggleOwnLook(e) {
+  e?.preventDefault?.()
+  if (!settings.ownerStyle) { settings.ownerStyle = true; saveSettings(); plainNow = false }
+  else plainNow = !plainNow
+  refreshLook()
+  renderInfo()
+}
+
 function renderInfo() {
   if (!layout) return
   const box = $('info')
@@ -379,7 +498,8 @@ function renderInfo() {
     if (!m) { selected = 'space'; return renderInfo() }
     const status = m.deaf ? 'Speakers muted' : m.muted ? 'Mic muted' : m.speaking ? 'Talking' : m.voice ? 'Listening' : 'Not in a room'
     const vol = Math.round((settings.volumes[id] ?? 1) * 100)
-    html = `<div class="info-head">${I.idle}<b>${esc(m.name)}</b>${id === me ? '<span class="you">you</span>' : ''}</div>
+    html = `${cardHtml(profileOf(id), m.name, esc)}
+      ${id === me ? '<div class="row"><button type="button" id="infoEditProfile">Edit your profile</button></div>' : ''}
       <dl><dt>Room</dt><dd>${esc(m.voice || 'None')}</dd><dt>Status</dt><dd>${status}</dd>
       ${m.cam || m.screen ? `<dt>Sharing</dt><dd>${m.cam ? 'Camera' : 'Screen'}</dd>` : ''}</dl>
       ${id !== me ? `<label>Volume for ${esc(m.name)} <span class="vol-row"><input type="range" class="vol" min="0" max="100" value="${vol}" data-vol="${esc(id)}"><span class="muted small" id="volVal">${vol}%</span></span></label>` : ''}
@@ -389,12 +509,15 @@ function renderInfo() {
       <dl><dt>Online</dt><dd>${Object.keys(all).length}</dd><dt>Rooms</dt><dd>${(layout.get()?.voice || []).length}, up to ${VOICE_CAP} people each</dd>
       <dt>You</dt><dd>${esc(settings.name)}${voice.channel ? `, in ${esc(voice.channel)}` : ''}</dd></dl>
       <div class="row"><button type="button" id="infoInvite">Copy invite link</button></div>
+      ${styledBy()}
       <p class="muted small">Double-click a room to join it. Anyone with the space code can come in.</p>`
   }
   box.innerHTML = html
   if ($('infoJoin')) $('infoJoin').onclick = () => joinVoice(selected.slice(5))
   if ($('infoLeave')) $('infoLeave').onclick = leaveVoice
   if ($('infoInvite')) $('infoInvite').onclick = invite
+  if ($('infoEditProfile')) $('infoEditProfile').onclick = editProfile
+  if ($('infoOwnLook')) $('infoOwnLook').onclick = toggleOwnLook
   if ($('infoObs')) $('infoObs').onclick = e => {
     const id = selected.slice(7)
     copy(obsLink({voice: all[id].voice, show: 'person', person: id, owner: me}), e.target, 'Copy OBS link for this person')
@@ -420,6 +543,7 @@ function renderToolbar() {
   tool('inviteBtn', I.link, 'Invite')
   tool('obsBtn', I.obs, 'OBS')
   tool('settingsBtn', I.gear, 'Settings')
+  tool('profileBtn', I.profile, 'Profile')
   $('muteBtn').classList.toggle('on', voice.muted)
   $('deafBtn').classList.toggle('on', voice.deaf)
   $('pttBtn').hidden = settings.mode !== 'ptt'
@@ -758,6 +882,7 @@ $('settingsBtn').onclick = async () => {
   $('meterMark').style.left = `${(settings.threshold / 0.15) * 100}%`
   $('noiseFilter').checked = settings.noise
   $('joinSounds').checked = settings.sounds
+  $('ownerStyle').checked = settings.ownerStyle
   try { if (!voice.mic) await openMic() } catch {}
   await fillDevices().catch(() => {})
   $('settings').showModal()
@@ -771,6 +896,16 @@ $('threshold').oninput = () => {
 }
 $('noiseFilter').onchange = async () => { settings.noise = $('noiseFilter').checked; saveSettings(); if (voice.mic) await openMic().catch(() => {}) }
 $('joinSounds').onchange = () => { settings.sounds = $('joinSounds').checked; saveSettings() }
+$('ownerStyle').onchange = () => { settings.ownerStyle = $('ownerStyle').checked; plainNow = false; saveSettings(); refreshLook(); renderInfo() }
+$('profileBtn').onclick = editProfile
+$('lobbyProfileBtn').onclick = editProfile
+window.addEventListener('keydown', e => {
+  if (e.ctrlKey && e.shiftKey && e.code === 'KeyL') {
+    e.preventDefault()
+    toggleOwnLook()
+    if (spaceTheme() && spaceTheme().ownerPid !== profile.pid) toast(settings.ownerStyle && !plainNow ? "Showing the space owner's look" : 'Showing your own look')
+  }
+})
 $('micSelect').onchange = async () => { settings.mic = $('micSelect').value; saveSettings(); await openMic().catch(err => toast(err.message)) }
 $('speakerSelect').onchange = () => {
   settings.speaker = $('speakerSelect').value
@@ -826,13 +961,14 @@ $('inviteBtn').onclick = invite
 // ---------- start ----------
 
 $('nameInput').value = settings.name
-$('createBtn').onclick = () => enterSpace(newRoomCode())
-$('joinBtn').onclick = () => $('codeInput').value.trim() ? enterSpace($('codeInput').value) : enterSpace(newRoomCode())
+$('createBtn').onclick = () => enterSpace(newRoomCode(), {own: true})
+$('joinBtn').onclick = () => $('codeInput').value.trim() ? enterSpace($('codeInput').value) : enterSpace(newRoomCode(), {own: true})
 $('codeInput').onkeydown = e => { if (e.key === 'Enter') $('joinBtn').click() }
 const hash = new URLSearchParams(location.hash.slice(1))
 const preset = hash.get('join') || hash.get('space')
 if (preset) $('codeInput').value = cleanCode(preset)
 renderRecent()
+refreshLook()
 requestAnimationFrame(tick)
 
 // ---------- updates ----------
@@ -847,7 +983,7 @@ async function checkForUpdate() {
     const v = await r.json()
     if (!v.sha || myVersion.sha === 'dev' || v.sha === myVersion.sha) return
     // On the connect screen nothing is lost, so just load the new version.
-    if (!room && !document.activeElement?.matches('input')) location.reload()
+    if (!room && !$('profileDialog').open && !document.activeElement?.matches('input')) location.reload()
     else $('updateBtn').hidden = false
   } catch {}
 }

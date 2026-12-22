@@ -13,6 +13,30 @@ One space with a channel tree: rooms, and who's in each, with a chat log under i
   relays only introduce people; voice, video and chat never pass through them.
   Add `?relay=wss://your-host` to a link to use your own relay (`npm run relay` starts one).
 
+## Profiles and looks
+
+Click **Profile** (in the toolbar, or on the connect screen) to dress up Lodge, old MySpace style.
+No code needed for most of it:
+
+- **Look:** seven ready-made looks (CopperPine, Midnight, Glitter 2006, Terminal, Paper, Ocean,
+  Arcade), your own colors, font, text size, rounded corners and see-through panels.
+- **Background:** patterns (dots, stars, hearts, checkerboard and more) or your own picture.
+  Small animated GIFs keep moving.
+- **Chat text:** how your messages look to everyone: font, color, size, bold, italic, glow and
+  your name color. Plus the chat area's color or picture.
+- **Cursor:** seven cursors drawn in your highlight color, or your own picture, plus a trail
+  (sparkles, stars, hearts or bubbles).
+- **About me:** a profile picture, a status line and an about section that people see when
+  they click your name.
+- **Advanced:** your own CSS for anything else. It only changes the app window, pictures
+  must be pasted in as `data:` links, nothing is loaded from the internet, and the toolbar
+  and Settings always stay usable.
+
+A space you start wears your look for everyone who joins, and changes when you change it.
+Guests can switch to their own look under the space info, in Settings, or with
+**Ctrl+Shift+L**. **Save to a file** and **Load from a file** move a profile to another
+computer or share it with a friend. Your profile stays on your own computer.
+
 ## OBS add-on
 
 Click **OBS** in the toolbar, then paste a link into OBS as a **Browser** source:

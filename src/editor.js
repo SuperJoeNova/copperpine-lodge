@@ -1,0 +1,322 @@
+// The profile and look editor. Everything can be set with buttons and sliders;
+// the Advanced tab takes your own CSS for anything the buttons don't cover.
+import {
+  FONTS, PATTERNS, TRAILS, CURSORS, PRESETS, LIMITS, presetLook, normalizeProfile, normalizeLook,
+  pictureFrom, storeAsset, localAsset, acceptAsset, holdAssets, sanitizeCss, chatStyle, nameStyle, cardHtml, lookCss
+} from './profile.js'
+
+const $ = id => document.getElementById(id)
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c])
+
+const TABS = [
+  ['look', 'Look'], ['background', 'Background'], ['chat', 'Chat text'], ['cursor', 'Cursor'], ['about', 'About me'], ['advanced', 'Advanced']
+]
+
+const EXAMPLE_CSS = `/* Your own style code (CSS). It only changes the app window. */
+
+/* Rainbow names in the chat */
+.line .who {
+  background: linear-gradient(90deg, #ff5f6d, #ffc371, #47e5bc, #6a8dff, #d66bff);
+  -webkit-background-clip: text;
+  color: transparent;
+}
+
+/* A glowing border around the people list */
+.tree-pane {
+  box-shadow: 0 0 14px var(--copper);
+}
+
+/* Bigger talking light */
+.led-dot { width: 13px; height: 13px; }
+`
+
+const colorField = (path, label) => `<label>${label}<span class="pe-color"><input type="color" data-path="${path}"><input type="text" data-hex="${path}" maxlength="7" spellcheck="false"></span></label>`
+const range = (path, label, min, max, unit = '') => `<label>${label} <span class="muted small" data-out="${path}"></span><input type="range" data-path="${path}" min="${min}" max="${max}" data-unit="${unit}"></label>`
+const select = (path, label, options) => `<label>${label}<select data-path="${path}">${Object.entries(options).map(([k, v]) => `<option value="${k}">${esc(typeof v === 'string' ? v : v.label)}</option>`).join('')}</select></label>`
+const check = (path, label) => `<label class="check"><input type="checkbox" data-path="${path}"> ${label}</label>`
+const picture = (key, label, round = false) => `<div><div class="section-label">${label}</div><div class="pic-row"><span class="pic-thumb ${round ? 'round' : ''}" data-thumb="${key}"></span>
+  <button type="button" data-pick="${key}">Choose picture</button><button type="button" data-clear="${key}">Remove</button><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" data-file="${key}" hidden></div></div>`
+
+function cursorThumb(key, look) {
+  const css = lookCss({...look, cursor: key}, () => null)
+  const m = css.match(/cursor:url\("([^"]+)"/)
+  return m ? `<img src="${m[1]}" alt="">` : ''
+}
+
+function pageHtml(tab, look) {
+  switch (tab) {
+    case 'look': return `
+      <div class="section-label">Start from a ready-made look</div>
+      <div class="presets">${Object.entries(PRESETS).map(([k, p]) => {
+        const l = presetLook(k)
+        return `<button type="button" class="preset" data-preset="${k}"><span class="swatch"><i style="background:${l.bg}"></i><i style="background:${l.panel}"></i><i style="background:${l.accent}"></i><i style="background:${l.text}"></i></span><span>${esc(p.label)}</span></button>`
+      }).join('')}</div>
+      <div class="section-label">Colors</div>
+      <div class="pe-grid">${colorField('look.accent', 'Highlight')}${colorField('look.bg', 'Background')}${colorField('look.panel', 'Panels')}${colorField('look.head', 'Top and bottom bars')}${colorField('look.text', 'Text')}${colorField('look.other', "Other people's names")}</div>
+      <div class="section-label">Text and shape</div>
+      <div class="pe-grid">${select('look.font', 'Font', FONTS)}${range('look.size', 'Text size', 11, 20, 'px')}${range('look.radius', 'Rounded corners', 0, 18, 'px')}${range('look.see', 'Panels see-through', 30, 100, '%')}</div>
+      <p class="muted small">Lower "see-through" lets your background show behind the panels.</p>`
+    case 'background': return `
+      <div class="pe-grid">${select('look.pattern', 'Pattern', PATTERNS)}${colorField('look.patternColor', 'Pattern color')}</div>
+      ${picture('bgImage', 'Background picture')}
+      <div class="pe-grid">${select('look.bgMode', 'Picture', {cover: 'Fill the window', tile: 'Repeat it (tile)'})}${range('look.bgDim', 'Darken the picture', 0, 90, '%')}</div>
+      <p class="muted small">Animated GIFs keep moving if they're under about 330 KB. Bigger pictures get shrunk.</p>`
+    case 'chat': return `
+      <div class="section-label">How your messages look to everyone</div>
+      <div class="pe-grid">${select('chat.font', 'Font', {inherit: 'Same as the space', ...FONTS})}${range('chat.size', 'Size', 80, 150, '%')}</div>
+      <div class="pe-grid">
+        <label>Text color<span class="pe-color"><input type="checkbox" data-opt="chat.color" title="Use your own color"><input type="color" data-path="chat.color"></span></label>
+        <label>Name color<span class="pe-color"><input type="checkbox" data-opt="chat.nameColor" title="Use your own color"><input type="color" data-path="chat.nameColor"></span></label>
+      </div>
+      <div class="row">${check('chat.bold', 'Bold')}${check('chat.italic', 'Italic')}${check('chat.glow', 'Glow')}</div>
+      <div class="section-label">Chat area in your spaces</div>
+      <div class="pe-grid">${colorField('look.chatBg', 'Chat background')}${range('look.chatSee', 'Solid', 0, 100, '%')}</div>
+      ${picture('chatImage', 'Chat background picture')}`
+    case 'cursor': return `
+      <div class="section-label">Mouse cursor</div>
+      <div class="choices" data-choices="look.cursor">${Object.entries(CURSORS).map(([k, c]) => `<button type="button" data-value="${k}">${k === 'custom' ? '' : cursorThumb(k, look)}${esc(c.label)}</button>`).join('')}</div>
+      ${picture('cursorImage', 'Your own cursor picture (shrunk to 32 × 32)')}
+      <div class="section-label">Trail that follows the mouse</div>
+      <div class="choices" data-choices="look.trail">${Object.entries(TRAILS).map(([k, v]) => `<button type="button" data-value="${k}">${esc(v)}</button>`).join('')}</div>`
+    case 'about': return `
+      ${picture('avatar', 'Profile picture', true)}
+      <label>Status <span class="muted small">(one line, like "streaming tonight")</span><input data-path="status" maxlength="${LIMITS.status}"></label>
+      <label class="pe-about">About me<textarea data-path="about" maxlength="${LIMITS.about}" placeholder="Who you are, what you play, your favorite song..."></textarea></label>
+      <p class="muted small">People see this when they click your name.</p>`
+    case 'advanced': return `
+      <p class="muted small">Write CSS here for anything the other tabs don't cover. It's applied to the app window in your spaces, for everyone. Pictures must be pasted in as data: links, and nothing is loaded from the internet. The toolbar and Settings always stay usable.</p>
+      <textarea data-path="css" spellcheck="false" maxlength="${LIMITS.css}" placeholder="/* for example */&#10;.line .text { letter-spacing: 1px; }"></textarea>
+      <p class="css-note muted" id="cssNote"></p>
+      <div class="row"><button type="button" id="cssExample">Add an example</button></div>
+      <div class="section-label">Parts you can style</div>
+      <ul class="cheat">
+        <li><code>.toolbar</code> top buttons</li><li><code>.tree-pane</code> the people list</li><li><code>.node.person</code> a person</li>
+        <li><code>.node.person.speaking</code> someone talking</li><li><code>.led-dot</code> the talking light</li><li><code>.node.chan</code> a room</li>
+        <li><code>.info-pane</code> the right panel</li><li><code>.card</code> profile cards</li><li><code>.chat-pane</code> the chat box</li>
+        <li><code>.line .who</code> names in chat</li><li><code>.line .text</code> messages</li><li><code>.line .ts</code> times</li>
+        <li><code>.composer input</code> where you type</li><li><code>.statusbar</code> bottom bar</li><li><code>--copper</code>, <code>--bg</code>, <code>--cream</code> colors</li>
+      </ul>`
+  }
+  return ''
+}
+
+const getPath = (o, path) => path.split('.').reduce((v, k) => v?.[k], o)
+function setPath(o, path, value) {
+  const keys = path.split('.')
+  const last = keys.pop()
+  keys.reduce((v, k) => v[k], o)[last] = value
+}
+
+// opts: {profile, name, onPreview(draft), onSave(draft), onClose()}
+export function openEditor(opts) {
+  const dlg = $('profileDialog')
+  let draft = normalizeProfile(structuredClone(opts.profile))
+  let tab = 'look'
+  let saved = false
+
+  dlg.innerHTML = `<form method="dialog" class="modal-body">
+    <div class="modal-title">Your profile and look</div>
+    <div class="pe">
+      <nav class="pe-tabs">${TABS.map(([k, l]) => `<button type="button" data-tab="${k}">${l}</button>`).join('')}</nav>
+      <div class="pe-main"><div class="pe-page" id="pePage"></div>
+        <aside class="pe-preview"><div class="section-label">Preview</div><div id="pePreview"></div>
+          <p class="muted small">The app behind this window shows your look as you change it. When you start a space, it's dressed in this look for everyone.</p></aside>
+      </div>
+    </div>
+    <div class="modal-foot"><span class="left"><button type="button" id="peExport">Save to a file</button><button type="button" id="peImport">Load from a file</button></span>
+      <button type="button" id="peCancel">Cancel</button><button type="button" class="primary" id="peSave">Save</button></div>
+  </form>`
+
+  const preview = () => {
+    draft = normalizeProfile(draft)
+    holdAssets([draft.look.bgImage, draft.look.chatImage, draft.look.cursorImage])
+    const L = draft.look
+    const sample = `<div class="pv"><div class="log" style="color:${L.text};font-family:${FONTS[L.font].stack.replace(/"/g, "'")}">
+      <div class="line"><span class="ts">[9:41]</span> <b class="who" style="${nameStyle(draft.chat)}">&lt;${esc(opts.name)}&gt;</b> <span class="text" style="${chatStyle(draft.chat)}">gg, that was a good round</span></div>
+      <div class="line"><span class="ts">[9:42]</span> <b class="who" style="color:${L.other}">&lt;Friend&gt;</b> <span class="text">rematch?</span></div></div></div>`
+    $('pePreview').innerHTML = cardHtml(draft, opts.name, esc) + sample
+    if (tab === 'advanced') {
+      const {removed} = sanitizeCss(draft.css)
+      $('cssNote').className = `css-note ${removed.length ? 'bad' : 'muted'}`
+      $('cssNote').textContent = removed.length ? `Left out: ${removed.slice(0, 4).join('; ')}${removed.length > 4 ? '…' : ''}` : (draft.css.trim() ? 'Looks good.' : '')
+    }
+    opts.onPreview(draft)
+  }
+
+  const fill = () => {
+    const page = $('pePage')
+    page.innerHTML = pageHtml(tab, draft.look)
+    dlg.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === tab))
+    page.querySelectorAll('[data-path]').forEach(el => {
+      const v = getPath(draft, el.dataset.path)
+      if (el.type === 'checkbox') el.checked = !!v
+      else if (el.type === 'color') el.value = v || (el.dataset.path.endsWith('nameColor') ? draft.look.accent : draft.look.text)
+      else el.value = v ?? ''
+      const out = page.querySelector(`[data-out="${el.dataset.path}"]`)
+      if (out) out.textContent = `${v}${el.dataset.unit || ''}`
+    })
+    page.querySelectorAll('[data-hex]').forEach(el => { el.value = getPath(draft, el.dataset.hex) })
+    page.querySelectorAll('[data-opt]').forEach(el => { el.checked = !!getPath(draft, el.dataset.opt) })
+    page.querySelectorAll('[data-choices]').forEach(box => box.querySelectorAll('button').forEach(b => b.classList.toggle('active', getPath(draft, box.dataset.choices) === b.dataset.value)))
+    page.querySelectorAll('[data-preset]').forEach(b => b.classList.toggle('active', draft.look.preset === b.dataset.preset))
+    page.querySelectorAll('[data-thumb]').forEach(el => {
+      const key = el.dataset.thumb
+      const url = key === 'avatar' ? draft.avatar : localAsset(draft.look[key])
+      el.style.backgroundImage = url ? `url("${url}")` : ''
+    })
+    preview()
+  }
+
+  dlg.querySelector('.pe-tabs').onclick = e => {
+    const b = e.target.closest('[data-tab]')
+    if (b) { tab = b.dataset.tab; fill() }
+  }
+
+  const page = $('pePage')
+  page.addEventListener('input', e => {
+    const el = e.target
+    if (el.dataset.path) {
+      const path = el.dataset.path
+      let v = el.type === 'checkbox' ? el.checked : el.type === 'range' ? Number(el.value) : el.value
+      if (path.startsWith('look.')) draft.look.preset = ''
+      setPath(draft, path, v)
+      if (el.type === 'color' && (path === 'chat.color' || path === 'chat.nameColor')) {
+        const opt = page.querySelector(`[data-opt="${path}"]`)
+        if (opt) opt.checked = true
+      }
+      const hex = page.querySelector(`[data-hex="${path}"]`)
+      if (hex) hex.value = v
+      const out = page.querySelector(`[data-out="${path}"]`)
+      if (out) out.textContent = `${v}${el.dataset.unit || ''}`
+      if (path === 'look.accent' && tab === 'cursor') return fill()
+      preview()
+    } else if (el.dataset.hex) {
+      const v = el.value.trim().toLowerCase()
+      if (/^#[0-9a-f]{6}$/.test(v)) {
+        draft.look.preset = ''
+        setPath(draft, el.dataset.hex, v)
+        page.querySelector(`[data-path="${el.dataset.hex}"]`).value = v
+        preview()
+      }
+    }
+  })
+  page.addEventListener('change', async e => {
+    const el = e.target
+    if (el.dataset.opt) {
+      setPath(draft, el.dataset.opt, el.checked ? page.querySelector(`[data-path="${el.dataset.opt}"]`).value : '')
+      preview()
+    } else if (el.dataset.file) {
+      const key = el.dataset.file
+      const file = el.files[0]
+      el.value = ''
+      if (!file) return
+      const sizes = {
+        avatar: {maxW: 128, maxH: 128, maxBytes: LIMITS.avatar, square: true},
+        bgImage: {maxW: 1920, maxH: 1200, maxBytes: LIMITS.bgImage},
+        chatImage: {maxW: 1400, maxH: 900, maxBytes: LIMITS.chatImage},
+        cursorImage: {maxW: 32, maxH: 32, maxBytes: LIMITS.cursorImage, png: true}
+      }[key]
+      try {
+        const data = await pictureFrom(file, sizes)
+        if (key === 'avatar') draft.avatar = data
+        else {
+          draft.look[key] = await storeAsset(data)
+          if (key === 'cursorImage') draft.look.cursor = 'custom'
+        }
+        fill()
+      } catch (err) {
+        alertLine(err.message)
+      }
+    }
+  })
+  page.addEventListener('click', e => {
+    const b = e.target.closest('button')
+    if (!b) return
+    if (b.dataset.preset) {
+      const keep = {bgImage: draft.look.bgImage, chatImage: draft.look.chatImage, cursorImage: draft.look.cursorImage}
+      draft.look = {...presetLook(b.dataset.preset), ...keep}
+      return fill()
+    }
+    if (b.closest('[data-choices]')) {
+      const path = b.closest('[data-choices]').dataset.choices
+      setPath(draft, path, b.dataset.value)
+      draft.look.preset = ''
+      if (path === 'look.cursor' && b.dataset.value === 'custom' && !draft.look.cursorImage) page.querySelector('[data-file="cursorImage"]').click()
+      return fill()
+    }
+    if (b.dataset.pick) return page.querySelector(`[data-file="${b.dataset.pick}"]`).click()
+    if (b.dataset.clear) {
+      const key = b.dataset.clear
+      if (key === 'avatar') draft.avatar = null
+      else {
+        draft.look[key] = null
+        if (key === 'cursorImage' && draft.look.cursor === 'custom') draft.look.cursor = 'normal'
+      }
+      return fill()
+    }
+    if (b.id === 'cssExample') {
+      draft.css = (draft.css.trim() ? draft.css + '\n\n' : '') + EXAMPLE_CSS
+      return fill()
+    }
+  })
+
+  function alertLine(msg) {
+    let n = dlg.querySelector('.pe-error')
+    if (!n) {
+      n = document.createElement('p')
+      n.className = 'error small pe-error'
+      $('pePage').prepend(n)
+    }
+    n.textContent = msg
+  }
+
+  const close = () => {
+    holdAssets([])
+    dlg.close()
+  }
+  $('peCancel').onclick = close
+  $('peSave').onclick = () => {
+    saved = true
+    opts.onSave(normalizeProfile(draft))
+    close()
+  }
+  dlg.onclose = () => { if (!saved) opts.onClose() }
+
+  $('peExport').onclick = () => {
+    const d = normalizeProfile(draft)
+    const assets = {}
+    for (const ref of [d.look.bgImage, d.look.chatImage, d.look.cursorImage]) if (ref && localAsset(ref)) assets[ref] = localAsset(ref)
+    const {pid, ...rest} = d
+    void pid
+    const blob = new Blob([JSON.stringify({lodgeProfile: 1, profile: rest, assets}, null, 1)], {type: 'application/json'})
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob)
+    a.download = `${(opts.name || 'my').replace(/[^\w-]+/g, '_')}-lodge-profile.json`
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000)
+  }
+  $('peImport').onclick = () => $('importFile').click()
+  $('importFile').onchange = async () => {
+    const file = $('importFile').files[0]
+    $('importFile').value = ''
+    if (!file) return
+    try {
+      if (file.size > 2_000_000) throw new Error('That file is too big to be a Lodge profile.')
+      const data = JSON.parse(await file.text())
+      if (!data || data.lodgeProfile !== 1) throw new Error("That file isn't a Lodge profile.")
+      for (const [ref, url] of Object.entries(data.assets || {})) {
+        if (await acceptAsset(ref, url)) await storeAsset(url)
+      }
+      const p = normalizeProfile({...data.profile, pid: draft.pid})
+      for (const k of ['bgImage', 'chatImage', 'cursorImage']) if (p.look[k] && !localAsset(p.look[k])) p.look[k] = null
+      p.look = normalizeLook(p.look)
+      draft = p
+      fill()
+    } catch (err) {
+      alertLine(err.message || "That file couldn't be read.")
+    }
+  }
+
+  fill()
+  dlg.showModal()
+}

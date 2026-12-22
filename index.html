@@ -16,6 +16,8 @@
         <label>Nickname <input id="nameInput" maxlength="32" placeholder="Joe"></label>
         <label>Space code <input id="codeInput" placeholder="leave empty to start a new space"></label>
         <div class="row end">
+          <button id="lobbyProfileBtn" type="button">Profile</button>
+          <span class="spacer"></span>
           <button id="createBtn">New space</button>
           <button id="joinBtn" class="primary">Connect</button>
         </div>
@@ -55,6 +57,7 @@
         <button id="obsBtn" class="tool" title="OBS add-on"></button>
       </div>
       <div class="spacer"></div>
+      <button id="profileBtn" class="tool" title="Your profile and look"></button>
       <button id="settingsBtn" class="tool" title="Settings"></button>
     </header>
 
@@ -102,6 +105,7 @@
         </label>
         <label class="check"><input type="checkbox" id="noiseFilter" checked> Noise filter and echo cancel (turn off for a good studio mic)</label>
         <label class="check"><input type="checkbox" id="joinSounds" checked> Sounds when people join or leave your room</label>
+        <label class="check"><input type="checkbox" id="ownerStyle" checked> Show each space in its owner's style (Ctrl+Shift+L switches it for now)</label>
         <p class="muted small">Push to talk works while this tab is in front, or hold the talk button. The desktop app will make the key work while a game is in front.</p>
         <p class="muted small" id="versionText"></p>
       </div>
@@ -129,6 +133,10 @@
       <div class="modal-foot"><button class="primary" value="ok">OK</button></div>
     </form>
   </dialog>
+
+  <!-- Profile and look editor (filled in by src/editor.js) -->
+  <dialog id="profileDialog" class="modal wide"></dialog>
+  <input type="file" id="importFile" accept="application/json,.json" hidden>
 
   <div id="toast" class="toast" hidden></div>
   <div id="audioBin" hidden></div>
