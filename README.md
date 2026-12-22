@@ -24,10 +24,33 @@ Click **OBS** in the toolbar, then paste a link into OBS as a **Browser** source
 Tick **Control audio via OBS** for the ones with sound. Your own mic stays on your normal
 OBS mic source, so it's never doubled.
 
-## Run it on your computer (Arch Linux)
+## Install on Linux (updates itself)
 
 ```fish
-sudo pacman -S --needed nodejs npm
+sudo pacman -S --needed git nodejs npm github-cli
+gh auth login
+gh repo clone SuperJoeNova/copperpine-lodge ~/.local/share/copperpine-lodge
+bash ~/.local/share/copperpine-lodge/scripts/install.sh
+lodge
+```
+
+`gh auth login` is only needed while the repo is private. After that, open
+**CopperPine Lodge** from the app menu, or run `lodge`.
+
+While Lodge is open it checks GitHub every 2 minutes. When there's a new version it
+downloads and builds it. On the connect screen Lodge reloads by itself; inside a space a
+**New version ready · Reload** button shows in the status bar. Settings shows the version.
+
+- `lodge stop` stops Lodge's background runner
+- `lodge update` checks for a new version right now
+- `lodge log` shows what the runner has been doing
+
+The installed app runs at http://127.0.0.1:5180 on your own computer, so OBS links from
+it work in OBS on the same computer. Invite copies the space code for friends to paste.
+
+## Run it for development
+
+```fish
 cd copperpine-lodge
 npm install
 npm run dev
