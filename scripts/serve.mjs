@@ -22,7 +22,8 @@ const types = {
 
 const log = (...a) => console.log(new Date().toLocaleTimeString(), ...a)
 
-http.createServer(async (req, res) => {
+const onceOnly = process.argv.includes('--update-once')
+if (!onceOnly) http.createServer(async (req, res) => {
   try {
     let path = decodeURIComponent(new URL(req.url, 'http://x').pathname)
     if (path === '/') path = '/index.html'
@@ -73,7 +74,7 @@ async function update() {
   }
 }
 
-if (process.argv.includes('--update-once')) {
+if (onceOnly) {
   await update()
   process.exit(0)
 }
