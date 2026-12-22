@@ -845,7 +845,10 @@ async function checkForUpdate() {
     const r = await fetch(`version.json?t=${Date.now()}`, {cache: 'no-store'})
     if (!r.ok) return
     const v = await r.json()
-    if (v.sha && myVersion.sha !== 'dev' && v.sha !== myVersion.sha) $('updateBtn').hidden = false
+    if (!v.sha || myVersion.sha === 'dev' || v.sha === myVersion.sha) return
+    // On the connect screen nothing is lost, so just load the new version.
+    if (!room && !document.activeElement?.matches('input')) location.reload()
+    else $('updateBtn').hidden = false
   } catch {}
 }
 $('updateBtn').onclick = () => {
