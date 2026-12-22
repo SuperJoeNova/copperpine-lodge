@@ -815,7 +815,12 @@ async function copy(text, btn, label = 'Copy') {
     setTimeout(() => { btn.textContent = label }, 1500)
   }
 }
-function invite() { copy(appUrl('index.html', `#join=${code}`)); toast('Invite link copied') }
+const localInstall = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(location.hostname)
+function invite() {
+  // A link to this computer is no use to a friend, so an installed Lodge shares the code.
+  if (localInstall) { copy(code); toast(`Space code ${code} copied. Friends paste it into Lodge.`) }
+  else { copy(appUrl('index.html', `#join=${code}`)); toast('Invite link copied') }
+}
 $('inviteBtn').onclick = invite
 
 // ---------- start ----------
@@ -829,4 +834,24 @@ const preset = hash.get('join') || hash.get('space')
 if (preset) $('codeInput').value = cleanCode(preset)
 renderRecent()
 requestAnimationFrame(tick)
+
+// ---------- updates ----------
+// The installed Lodge rebuilds itself when a new version is pushed. This notices the
+// new build and offers a reload, rather than reloading in the middle of a call.
+const myVersion = typeof __LODGE_VERSION__ === 'object' ? __LODGE_VERSION__ : {sha: 'dev'}
+$('versionText').textContent = `Version ${myVersion.sha}${myVersion.date ? ` · ${new Date(myVersion.date).toLocaleDateString()}` : ''}`
+async function checkForUpdate() {
+  try {
+    const r = await fetch(`version.json?t=${Date.now()}`, {cache: 'no-store'})
+    if (!r.ok) return
+    const v = await r.json()
+    if (v.sha && myVersion.sha !== 'dev' && v.sha !== myVersion.sha) $('updateBtn').hidden = false
+  } catch {}
+}
+$('updateBtn').onclick = () => {
+  if (voice.channel && !confirm('Reloading leaves your voice room for a moment. Reload now?')) return
+  location.reload()
+}
+setInterval(checkForUpdate, 60_000)
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkForUpdate() })
 window.addEventListener('beforeunload', () => { try { room?.leave() } catch {} })

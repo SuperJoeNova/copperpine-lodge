@@ -77,6 +77,7 @@
       <span class="led" id="statusLed"></span>
       <span id="statusText">Connected</span>
       <div class="spacer"></div>
+      <button type="button" id="updateBtn" class="update-btn" hidden>New version ready · Reload</button>
       <span id="meMode" class="muted"></span>
       <div class="mini-meter" title="Your mic level"><div id="miniMeter"></div></div>
     </footer>
@@ -102,6 +103,7 @@
         <label class="check"><input type="checkbox" id="noiseFilter" checked> Noise filter and echo cancel (turn off for a good studio mic)</label>
         <label class="check"><input type="checkbox" id="joinSounds" checked> Sounds when people join or leave your room</label>
         <p class="muted small">Push to talk works while this tab is in front, or hold the talk button. The desktop app will make the key work while a game is in front.</p>
+        <p class="muted small" id="versionText"></p>
       </div>
       <div class="modal-foot"><button class="primary" value="ok">OK</button></div>
     </form>

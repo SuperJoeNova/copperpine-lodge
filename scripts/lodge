@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# CopperPine Lodge launcher. Starts the local runner if it isn't running, then opens
+# Lodge in an app window.  "lodge stop" stops the runner, "lodge update" checks now,
+# "lodge log" shows what the runner has been doing.
+set -euo pipefail
+APP_DIR="${LODGE_DIR:-$HOME/.local/share/copperpine-lodge}"
+PORT="${LODGE_PORT:-5180}"
+URL="http://127.0.0.1:$PORT/"
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/copperpine-lodge"
+mkdir -p "$STATE"
+running() { curl -fsS -o /dev/null --max-time 1 "${URL}version.json" 2>/dev/null; }
+
+case "${1:-open}" in
+  stop)
+    pkill -f "$APP_DIR/scripts/serve.mjs" && echo "Lodge stopped." || echo "Lodge wasn't running."
+    exit 0 ;;
+  update)
+    node "$APP_DIR/scripts/serve.mjs" --update-once
+    exit 0 ;;
+  log)
+    tail -n 40 "$STATE/runner.log" 2>/dev/null || echo "No log yet."
+    exit 0 ;;
+esac
+
+if ! running; then
+  [ -f "$APP_DIR/dist/index.html" ] || node "$APP_DIR/scripts/serve.mjs" --update-once
+  setsid nohup node "$APP_DIR/scripts/serve.mjs" >>"$STATE/runner.log" 2>&1 < /dev/null &
+  for _ in $(seq 1 50); do running && break; sleep 0.1; done
+fi
+
+# An app window in a Chromium-family browser if there is one, otherwise the default browser.
+for b in google-chrome-stable google-chrome chromium brave brave-browser vivaldi-stable microsoft-edge-stable; do
+  if command -v "$b" >/dev/null 2>&1; then
+    setsid "$b" --app="$URL" --class=CopperPineLodge >/dev/null 2>&1 < /dev/null &
+    exit 0
+  fi
+done
+setsid xdg-open "$URL" >/dev/null 2>&1 < /dev/null &

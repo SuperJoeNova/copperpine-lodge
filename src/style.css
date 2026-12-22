@@ -141,6 +141,7 @@ svg { width: 18px; height: 18px; flex-shrink: 0; }
 .mini-meter { width: 70px; height: 6px; background: var(--bg); border: 1px solid var(--line-2); overflow: hidden; }
 #miniMeter { height: 100%; width: 0; background: rgba(243,237,226,.35); }
 #miniMeter.hot { background: var(--copper); }
+.update-btn { font: inherit; font-size: 12px; padding: 1px 8px; border-radius: 3px; border: 1px solid var(--copper); background: var(--copper); color: #1a0f05; cursor: pointer; }
 
 /* dialogs */
 .modal { background: var(--panel); color: var(--cream); border: 1px solid var(--line-2); border-radius: 4px; padding: 0; width: min(520px, 96vw); box-shadow: 0 12px 40px rgba(0,0,0,.6); }
