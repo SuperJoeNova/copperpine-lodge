@@ -52,7 +52,8 @@ async function update() {
     await run('git', ['fetch', '--quiet', 'origin'])
     const here = await run('git', ['rev-parse', 'HEAD'])
     const there = await run('git', ['rev-parse', '@{u}'])
-    if (here === there && existsSync(join(dist, 'index.html'))) return
+    const built = await readFile(join(dist, 'version.json'), 'utf8').then(t => JSON.parse(t).sha).catch(() => '')
+    if (here === there && built && there.startsWith(built)) return
     if (here !== there) {
       const changed = (await run('git', ['diff', '--name-only', here, there])).split('\n')
       var runnerChanged = changed.includes('scripts/serve.mjs')
