@@ -106,6 +106,8 @@
         <label class="check"><input type="checkbox" id="noiseFilter" checked> Noise filter and echo cancel (turn off for a good studio mic)</label>
         <label class="check"><input type="checkbox" id="joinSounds" checked> Sounds when people join or leave your room</label>
         <label class="check"><input type="checkbox" id="ownerStyle" checked> Show each space in its owner's style (Ctrl+Shift+L switches it for now)</label>
+        <label class="check"><input type="checkbox" id="embedsOn" checked> Show videos and songs on profile pages (they load from YouTube, Spotify and other sites)</label>
+        <label class="check"><input type="checkbox" id="autoplayOn" checked> Let a profile song start playing when you open someone's page</label>
         <p class="muted small">Push to talk works while this tab is in front, or hold the talk button. The desktop app will make the key work while a game is in front.</p>
         <p class="muted small" id="versionText"></p>
       </div>
@@ -137,6 +139,9 @@
   <!-- Profile and look editor (filled in by src/editor.js) -->
   <dialog id="profileDialog" class="modal wide"></dialog>
   <input type="file" id="importFile" accept="application/json,.json" hidden>
+
+  <!-- A person's profile page (filled in by src/page.js) -->
+  <dialog id="pageDialog" class="pp-dialog" aria-label="Profile page"><div id="ppHost"></div><button type="button" id="ppClose" title="Close (Esc)">✕ Close</button></dialog>
 
   <div id="toast" class="toast" hidden></div>
   <div id="audioBin" hidden></div>

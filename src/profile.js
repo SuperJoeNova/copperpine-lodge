@@ -74,7 +74,12 @@ export const PRESETS = {
 
 const DEFAULT_CHAT = {font: 'inherit', color: '', size: 100, bold: false, italic: false, glow: false, nameColor: ''}
 
-export const LIMITS = {status: 80, about: 600, css: 8000, avatar: 24000, bgImage: 460000, chatImage: 300000, cursorImage: 24000}
+export const LIMITS = {
+  status: 80, about: 600, css: 8000, avatar: 24000, bgImage: 460000, chatImage: 300000, cursorImage: 24000,
+  banner: 320000, picture: 220000, pageCss: 12000, text: 8000, sections: 24, pageJson: 200000
+}
+
+import {cleanHtml, cleanLink} from './html.js'
 
 // ---------- checking values ----------
 
@@ -113,6 +118,52 @@ export function normalizeChat(raw) {
   }
 }
 
+// The strip across the top of your card and your page.
+export const DEFAULT_BANNER = {image: null, color: '', color2: '', height: 150, pos: 'center', mode: 'cover', showName: true}
+export function normalizeBanner(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {}
+  const d = DEFAULT_BANNER
+  return {
+    image: assetRef(r.image), color: color(r.color, ''), color2: color(r.color2, ''),
+    height: num(r.height, 60, 320, d.height), pos: pick(r.pos, {top: 1, center: 1, bottom: 1}, d.pos),
+    mode: r.mode === 'tile' ? 'tile' : 'cover', showName: r.showName !== false
+  }
+}
+
+// Your profile page: a banner, then sections in one or two columns.
+export const SECTION_TYPES = {
+  text: 'Text', video: 'Video', song: 'Song', pictures: 'Pictures', links: 'Links', details: 'Details'
+}
+const LEFT_BY_DEFAULT = new Set(['pictures', 'links', 'details', 'song'])
+function normalizeSection(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {}
+  const type = pick(r.type, SECTION_TYPES, null)
+  if (!type) return null
+  const s = {type, title: text(r.title, 60).replace(/\n/g, ' '), side: r.side === 'left' || r.side === 'right' ? r.side : (LEFT_BY_DEFAULT.has(type) ? 'left' : 'right')}
+  if (type === 'text') s.html = cleanHtml(r.html, LIMITS.text)
+  if (type === 'video' || type === 'song') s.url = cleanLink(r.url)
+  if (type === 'song') s.autoplay = r.autoplay === true
+  if (type === 'pictures') s.images = (Array.isArray(r.images) ? r.images : []).map(assetRef).filter(Boolean).slice(0, 9)
+  if (type === 'links') s.items = (Array.isArray(r.items) ? r.items : []).slice(0, 16).map(i => ({label: text(i?.label, 60).replace(/\n/g, ' '), url: cleanLink(i?.url)}))
+  if (type === 'details') s.rows = (Array.isArray(r.rows) ? r.rows : []).slice(0, 20).map(i => ({label: text(i?.label, 40).replace(/\n/g, ' '), value: text(i?.value, 200)}))
+  return s
+}
+export function normalizePage(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {}
+  return {
+    layout: r.layout === 'one' ? 'one' : 'two',
+    sections: (Array.isArray(r.sections) ? r.sections : []).slice(0, LIMITS.sections).map(normalizeSection).filter(Boolean),
+    css: text(r.css, LIMITS.pageCss)
+  }
+}
+export const newSection = type => normalizeSection({
+  type,
+  title: {text: 'About me', video: 'Watch this', song: 'My song', pictures: 'Pictures', links: 'Find me on', details: 'Interests'}[type],
+  html: '', items: [{label: '', url: ''}],
+  rows: ['General', 'Music', 'Games', 'Movies', 'Heroes'].map(label => ({label, value: ''}))
+})
+export const pageIsEmpty = pg => !pg || (!pg.sections.length && !pg.css.trim())
+
 export function normalizeProfile(raw) {
   const r = raw && typeof raw === 'object' ? raw : {}
   return {
@@ -122,7 +173,10 @@ export function normalizeProfile(raw) {
     avatar: imageData(r.avatar, LIMITS.avatar),
     chat: normalizeChat(r.chat),
     look: normalizeLook(r.look),
-    css: text(r.css, LIMITS.css)
+    css: text(r.css, LIMITS.css),
+    banner: normalizeBanner(r.banner),
+    page: normalizePage(r.page),
+    pageRef: typeof r.pageRef === 'string' && /^p:[0-9a-f]{16}$/.test(r.pageRef) ? r.pageRef : null
   }
 }
 
@@ -137,6 +191,11 @@ export function loadProfile() {
   try { saved = JSON.parse(localStorage.getItem('lodge.profile') || '{}') } catch {}
   const p = normalizeProfile(saved)
   if (!saved.look) p.look = presetLook('copperpine')
+  if (!saved.page) {
+    const first = newSection('text')
+    first.html = cleanHtml(p.about.replace(/[&<>]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'})[c]).replace(/\n/g, '<br>'))
+    p.page = normalizePage({sections: [first]})
+  }
   if (!p.pid) {
     p.pid = randomHex(8)
     saveProfile(p)
@@ -183,12 +242,31 @@ export async function acceptAsset(ref, dataUrl) {
   return dataUrl
 }
 
+// A profile page travels as text, checked against its fingerprint like a picture.
+const pages = new Map() // ref -> page
+export async function pageRefFor(json) { return 'p:' + (await refFor(json)).slice(2) }
+export async function acceptPage(ref, json) {
+  if (typeof ref !== 'string' || !/^p:[0-9a-f]{16}$/.test(ref)) return null
+  if (typeof json !== 'string' || json.length > LIMITS.pageJson) return null
+  if (await pageRefFor(json) !== ref) return null
+  let page
+  try { page = normalizePage(JSON.parse(json)) } catch { return null }
+  pages.set(ref, page)
+  return page
+}
+export const cachedPage = ref => pages.get(ref) || null
+
 function pruneAssets(p) {
-  const keep = new Set([p.look.bgImage, p.look.chatImage, p.look.cursorImage].filter(Boolean).map(assetKey))
+  const keep = new Set(profileAssets(p).map(assetKey))
   for (let i = localStorage.length - 1; i >= 0; i--) {
     const k = localStorage.key(i)
     if (k?.startsWith('lodge.asset.') && !keep.has(k) && !(pruneAssets.draft || new Set()).has(k)) localStorage.removeItem(k)
   }
+}
+// Every picture a profile uses, so they're kept, shared and saved to a file together.
+export function profileAssets(p) {
+  const pics = (p.page?.sections || []).flatMap(s => s.images || [])
+  return [p.look?.bgImage, p.look?.chatImage, p.look?.cursorImage, p.banner?.image, ...pics].filter(Boolean)
 }
 // While the editor is open, pictures it is trying out must not be cleaned up.
 export function holdAssets(refs) { pruneAssets.draft = new Set(refs.filter(Boolean).map(assetKey)) }
@@ -235,7 +313,7 @@ export async function pictureFrom(file, {maxW, maxH, maxBytes, square = false, p
 const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16))
 const toHex = a => '#' + a.map(v => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('')
 const mix = (a, b, t) => toHex(rgb(a).map((v, i) => v + (rgb(b)[i] - v) * t))
-const alpha = (h, a) => `rgba(${rgb(h).join(',')},${a})`
+export const alpha = (h, a) => `rgba(${rgb(h).join(',')},${a})`
 const lum = h => {
   const [r, g, b] = rgb(h).map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 })
   return 0.2126 * r + 0.7152 * g + 0.0722 * b
@@ -255,7 +333,7 @@ function patternCss(kind, c) {
   return p[kind] || ''
 }
 
-function cursorUrl(look, url) {
+export function cursorUrl(look, url) {
   if (look.cursor === 'custom') return url(look.cursorImage) ? {u: url(look.cursorImage), hx: 2, hy: 2} : null
   const c = CURSORS[look.cursor]
   if (!c?.body) return null
@@ -265,8 +343,8 @@ function cursorUrl(look, url) {
   return {u: `data:image/svg+xml,${encodeURIComponent(svg)}`, hx: c.hx, hy: c.hy}
 }
 
-// Builds the CSS for a look. `url(ref)` turns a picture reference into a data URL, or null.
-export function lookCss(look, url = () => null) {
+// The color and text settings of a look, as CSS variables.
+export function lookVars(look) {
   const L = normalizeLook(look)
   const see = L.see / 100
   const font = FONTS[L.font]
@@ -278,6 +356,13 @@ export function lookCss(look, url = () => null) {
     '--on-accent': readableOn(L.accent), '--hover': alpha(L.text, 0.06), '--sel': alpha(L.accent, 0.22), '--sel-line': alpha(L.accent, 0.5),
     '--who': L.other, '--font': font.stack, '--radius': `${L.radius}px`, '--size': `${size}px`
   }
+  return vars
+}
+export const varsCss = vars => Object.entries(vars).map(([k, v]) => `${k}:${v}`).join(';')
+
+// The background layers of a look: darkened picture, pattern, then the color.
+export function backgroundLayers(look, url = () => null) {
+  const L = normalizeLook(look)
   const layers = []
   if (L.bgImage && url(L.bgImage)) {
     const dim = L.bgDim / 100
@@ -285,12 +370,19 @@ export function lookCss(look, url = () => null) {
     layers.push(L.bgMode === 'tile' ? `url("${url(L.bgImage)}") 0 0 repeat` : `url("${url(L.bgImage)}") center/cover no-repeat`)
   }
   if (L.pattern !== 'none') layers.push(patternCss(L.pattern, L.patternColor))
+  return [...layers, L.bg].join(', ')
+}
+
+// Builds the CSS for a look. `url(ref)` turns a picture reference into a data URL, or null.
+export function lookCss(look, url = () => null) {
+  const L = normalizeLook(look)
+  const vars = lookVars(L)
   const chatLayers = []
   if (L.chatImage && url(L.chatImage)) chatLayers.push(`url("${url(L.chatImage)}") center/cover no-repeat`)
   const cur = cursorUrl(L, url)
   return [
-    `:root{${Object.entries(vars).map(([k, v]) => `${k}:${v}`).join(';')}}`,
-    `body{background:${[...layers, L.bg].join(', ')};background-attachment:fixed}`,
+    `:root{${varsCss(vars)}}`,
+    `body{background:${backgroundLayers(L, url)};background-attachment:fixed}`,
     `.log{background:${[...chatLayers, alpha(L.chatBg, L.chatSee / 100)].join(', ')}}`,
     cur ? `body, body button, body a, body .node, body label, body select{cursor:url("${cur.u}") ${cur.hx} ${cur.hy}, auto}` : ''
   ].join('\n')
@@ -300,9 +392,9 @@ export function lookCss(look, url = () => null) {
 
 // Only rules inside the app window are kept, pictures must be data: images, and nothing
 // is loaded from the internet. The toolbar and Settings always stay usable.
-export function sanitizeCss(source) {
+export function sanitizeCss(source, {scope = '#app', max = LIMITS.css, self = []} = {}) {
   const removed = []
-  const src = text(source, LIMITS.css)
+  const src = text(source, max)
   if (!src.trim()) return {css: '', removed}
   let sheet
   try {
@@ -312,13 +404,13 @@ export function sanitizeCss(source) {
     return {css: '', removed: ['The style code could not be read.']}
   }
   if (/@import/i.test(src)) removed.push('@import (nothing is loaded from the internet)')
-  const scope = sel => sel.split(',').map(s => {
+  const top = new RegExp(`^(:root|html|body${self.map(x => '|' + x.replace(/[.#]/g, '\\$&')).join('')})(?![\\w-])`, 'i')
+  const scoped = sel => sel.split(',').map(s => {
     s = s.trim()
     if (!s) return ''
-    if (/^(:root|html|body)$/i.test(s)) return '#app'
-    s = s.replace(/^(:root|html|body)\s+/i, '')
-    if (/^#app\b/.test(s)) return s
-    return `#app ${s}`
+    if (s.startsWith(scope) && !/[\w-]/.test(s[scope.length] || '')) return s
+    if (top.test(s)) return s.replace(top, scope)
+    return `${scope} ${s}`
   }).filter(Boolean).join(', ')
   const style = (rule, where) => {
     const keep = []
@@ -340,7 +432,7 @@ export function sanitizeCss(source) {
     for (const rule of rules) {
       if (rule instanceof CSSStyleRule) {
         if (rule.cssRules?.length) { removed.push(`nested rules in ${rule.selectorText}`); }
-        const sel = scope(rule.selectorText)
+        const sel = scoped(rule.selectorText)
         if (sel) out.push(`${sel}{${style(rule, rule.selectorText)}}`)
       } else if (rule instanceof CSSMediaRule) {
         out.push(`@media ${rule.conditionText}{${walk(rule.cssRules).join('')}}`)
@@ -434,15 +526,28 @@ export const nameStyle = raw => {
   return c.nameColor ? `color:${c.nameColor}` : ''
 }
 
+// The banner's background: their picture, or a blend of two colors.
+export function bannerBackground(raw, look, url = () => null) {
+  const b = normalizeBanner(raw)
+  const L = normalizeLook(look)
+  const c1 = b.color || L.head
+  const c2 = b.color2 || L.accent
+  const pic = b.image && url(b.image)
+  const pos = {top: 'top', center: 'center', bottom: 'bottom'}[b.pos]
+  if (pic) return b.mode === 'tile' ? `url("${pic}") 0 0 repeat, ${c1}` : `url("${pic}") center ${pos}/cover no-repeat, ${c1}`
+  return `linear-gradient(120deg, ${c1}, ${c2})`
+}
+
 // A person's profile card, in their own colors. `esc` makes text safe for HTML.
-export function cardHtml(raw, name, esc) {
+export function cardHtml(raw, name, esc, url = () => null) {
   const p = normalizeProfile(raw)
   const L = p.look
   const nameColor = p.chat.nameColor || L.accent
   const face = p.avatar
     ? `<img class="avatar" src="${p.avatar}" alt="" style="border-color:${L.accent}">`
-    : `<span class="avatar" style="border-color:${L.accent};color:${L.accent}">${esc((String(name || '?').trim()[0] || '?').toUpperCase())}</span>`
+    : `<span class="avatar" style="border-color:${L.accent};color:${L.accent};background:${L.panel}">${esc((String(name || '?').trim()[0] || '?').toUpperCase())}</span>`
   return `<div class="card" style="background:${L.panel};color:${L.text};border-color:${alpha(L.accent, 0.6)};font-family:${FONTS[L.font].stack.replace(/"/g, "'")}">
+    <div class="card-banner" style="background:${bannerBackground(p.banner, L, url).replace(/"/g, "'")}"></div>
     <div class="card-top">${face}<div><div class="card-name" style="color:${nameColor}">${esc(name)}</div>${p.status ? `<div class="card-status">${esc(p.status)}</div>` : ''}</div></div>
     ${p.about ? `<div class="card-about">${esc(p.about)}</div>` : ''}
   </div>`

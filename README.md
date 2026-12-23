@@ -26,16 +26,24 @@ No code needed for most of it:
   your name color. Plus the chat area's color or picture.
 - **Cursor:** seven cursors drawn in your highlight color, or your own picture, plus a trail
   (sparkles, stars, hearts or bubbles).
-- **About me:** a profile picture, a status line and an about section that people see when
-  they click your name.
-- **Advanced:** your own CSS for anything else. It only changes the app window, pictures
+- **About me and page:** a profile picture, a status line, a banner (your own picture or two
+  colors), and a full profile page people open by double-clicking your name. Build the page
+  from sections you can add, move and remove: rich text (bold, colors, sizes, fonts, links and
+  effects like scrolling, blinking and rainbow text), a video (YouTube, Vimeo, Twitch,
+  Streamable), a profile song (Spotify, SoundCloud, YouTube), pictures, links and a details
+  table. Pick one or two columns.
+- **Advanced:** your own CSS for anything else, and separate CSS for your profile page. It only changes the app window, pictures
   must be pasted in as `data:` links, nothing is loaded from the internet, and the toolbar
   and Settings always stay usable.
 
 A space you start wears your look for everyone who joins, and changes when you change it.
 Guests can switch to their own look under the space info, in Settings, or with
 **Ctrl+Shift+L**. **Save to a file** and **Load from a file** move a profile to another
-computer or share it with a friend. Your profile stays on your own computer.
+computer or share it with a friend. Your profile stays on your own computer; your page and
+its pictures go straight to the people in your space when they open it.
+
+Videos and songs on profile pages load from those sites. Anyone can turn them into a Play
+button, or stop songs from starting by themselves, in Settings.
 
 ## OBS add-on
 

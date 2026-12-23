@@ -1,15 +1,18 @@
 // The profile and look editor. Everything can be set with buttons and sliders;
 // the Advanced tab takes your own CSS for anything the buttons don't cover.
 import {
-  FONTS, PATTERNS, TRAILS, CURSORS, PRESETS, LIMITS, presetLook, normalizeProfile, normalizeLook,
-  pictureFrom, storeAsset, localAsset, acceptAsset, holdAssets, sanitizeCss, chatStyle, nameStyle, cardHtml, lookCss
+  FONTS, PATTERNS, TRAILS, CURSORS, PRESETS, LIMITS, SECTION_TYPES, presetLook, normalizeProfile, normalizeLook,
+  pictureFrom, storeAsset, localAsset, acceptAsset, holdAssets, sanitizeCss, chatStyle, nameStyle, cardHtml, lookCss,
+  newSection, profileAssets
 } from './profile.js'
+import {cleanHtml, cleanLink, embedFor, EMBED_SITES} from './html.js'
+import {pageHtml, pageStyle} from './page.js'
 
 const $ = id => document.getElementById(id)
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c])
 
 const TABS = [
-  ['look', 'Look'], ['background', 'Background'], ['chat', 'Chat text'], ['cursor', 'Cursor'], ['about', 'About me'], ['advanced', 'Advanced']
+  ['look', 'Look'], ['background', 'Background'], ['chat', 'Chat text'], ['cursor', 'Cursor'], ['about', 'About me and page'], ['advanced', 'Advanced']
 ]
 
 const EXAMPLE_CSS = `/* Your own style code (CSS). It only changes the app window. */
@@ -30,6 +33,78 @@ const EXAMPLE_CSS = `/* Your own style code (CSS). It only changes the app windo
 .led-dot { width: 13px; height: 13px; }
 `
 
+const EXAMPLE_PAGE_CSS = `/* Style code for your profile page only. */
+
+/* Glowing section boxes */
+.pp-section {
+  border: 2px solid var(--copper);
+  box-shadow: 0 0 12px var(--copper);
+}
+
+/* Big outlined name on the banner */
+.pp-name {
+  font-size: 34px;
+  -webkit-text-stroke: 1px black;
+}
+
+/* Style just your second section */
+.pp-s2 { transform: rotate(-1deg); }
+`
+
+const FX = {'fx-scroll': 'Scrolling', 'fx-blink': 'Blinking', 'fx-rainbow': 'Rainbow', 'fx-glow': 'Glow', 'fx-shake': 'Shake', 'fx-wave': 'Wavy'}
+const SIZES = {2: 'Small', 3: 'Normal', 5: 'Big', 6: 'Bigger', 7: 'Huge'}
+const toolbar = i => `<div class="rt-bar" data-rt-bar="${i}">
+  <button type="button" data-cmd="bold" title="Bold"><b>B</b></button><button type="button" data-cmd="italic" title="Italic"><i>I</i></button>
+  <button type="button" data-cmd="underline" title="Underline"><u>U</u></button><button type="button" data-cmd="strikeThrough" title="Crossed out"><s>S</s></button>
+  <select data-rt="block" title="Heading"><option value="">Paragraph</option><option value="p">Normal text</option><option value="h2">Heading</option><option value="h3">Small heading</option><option value="blockquote">Quote</option></select>
+  <select data-rt="size" title="Text size"><option value="">Size</option>${Object.entries(SIZES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
+  <select data-rt="font" title="Font"><option value="">Font</option>${Object.entries(FONTS).map(([k, f]) => `<option value="${k}">${esc(f.label)}</option>`).join('')}</select>
+  <label class="rt-color" title="Text color">A<input type="color" data-rt="foreColor" value="#e8a15c"></label>
+  <label class="rt-color hl" title="Highlight">▮<input type="color" data-rt="hiliteColor" value="#5c3d1e"></label>
+  <button type="button" data-cmd="justifyLeft" title="Left">⇤</button><button type="button" data-cmd="justifyCenter" title="Center">↔</button><button type="button" data-cmd="justifyRight" title="Right">⇥</button>
+  <button type="button" data-cmd="insertUnorderedList" title="Bullet list">•≡</button><button type="button" data-cmd="insertOrderedList" title="Numbered list">1≡</button>
+  <select data-rt="fx" title="Effects"><option value="">Effects</option>${Object.entries(FX).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
+  <button type="button" data-rt-link title="Add a link">Link</button>
+  <button type="button" data-cmd="removeFormat" title="Clear formatting">Clear</button>
+  <button type="button" data-rt-code title="Edit the page code (HTML) of this section">&lt;/&gt; Code</button>
+</div>
+<div class="rt-linkrow" hidden><input placeholder="https://..." data-rt-linkurl><button type="button" data-rt-linkadd>Add link</button><button type="button" data-rt-linkcancel>Cancel</button></div>`
+
+function sectionEditor(s, i, count, two) {
+  const k = (key, v = '') => `data-s="${i}" data-k="${key}"`
+  let body = ''
+  if (s.type === 'text') {
+    body = `${toolbar(i)}<div class="rt" contenteditable="true" data-s="${i}" data-rt-edit spellcheck="true">${s.html}</div>
+      <textarea class="rt-code" ${k('html')} spellcheck="false" hidden></textarea>`
+  } else if (s.type === 'video' || s.type === 'song') {
+    const e = s.url ? embedFor(cleanLink(s.url)) : null
+    body = `<input ${k('url')} value="${esc(s.url)}" placeholder="Paste a link from ${EMBED_SITES[s.type]}">
+      <p class="small ${s.url && !e ? 'error' : 'muted'}" data-embed-note="${i}">${s.url ? (e ? `${e.site} ${e.kind === 'audio' ? 'player' : 'video'} found.` : `That link can't be played. Try ${EMBED_SITES[s.type]}.`) : `Works with ${EMBED_SITES[s.type]}.`}</p>
+      ${s.type === 'song' ? `<label class="check"><input type="checkbox" ${k('autoplay')} ${s.autoplay ? 'checked' : ''}> Start playing when someone opens my page</label>` : ''}`
+  } else if (s.type === 'pictures') {
+    body = `<div class="pe-pics">${s.images.map((ref, j) => {
+      const u = localAsset(ref)
+      return `<span class="pic-thumb" style="${u ? `background-image:url('${u}')` : ''}"><button type="button" data-pic-del="${i}:${j}" title="Remove">✕</button></span>`
+    }).join('')}${s.images.length < 9 ? `<button type="button" data-pics-add="${i}">Add pictures</button>` : ''}</div>
+      <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple data-pics-file="${i}" hidden>
+      <p class="muted small">Up to 9. People can click one to see it big.</p>`
+  } else if (s.type === 'links') {
+    body = `${s.items.map((l, j) => `<div class="pe-row"><input ${k(`items.${j}.label`)} value="${esc(l.label)}" placeholder="Name, like Twitch"><input ${k(`items.${j}.url`)} value="${esc(l.url)}" placeholder="https://..."><button type="button" data-row-del="${i}:items:${j}" title="Remove">✕</button></div>`).join('')}
+      ${s.items.length < 16 ? `<button type="button" data-row-add="${i}:items">Add a link</button>` : ''}`
+  } else if (s.type === 'details') {
+    body = `${s.rows.map((r, j) => `<div class="pe-row"><input ${k(`rows.${j}.label`)} value="${esc(r.label)}" placeholder="Label" class="short"><input ${k(`rows.${j}.value`)} value="${esc(r.value)}" placeholder="What goes here"><button type="button" data-row-del="${i}:rows:${j}" title="Remove">✕</button></div>`).join('')}
+      ${s.rows.length < 20 ? `<button type="button" data-row-add="${i}:rows">Add a row</button>` : ''}`
+  }
+  return `<div class="pe-sec" data-sec="${i}">
+    <div class="pe-sec-head"><span class="pe-sec-type">${SECTION_TYPES[s.type]}</span>
+      <input ${k('title')} value="${esc(s.title)}" placeholder="Title (optional)" maxlength="60">
+      ${two ? `<select ${k('side')}><option value="left" ${s.side === 'left' ? 'selected' : ''}>Left column</option><option value="right" ${s.side !== 'left' ? 'selected' : ''}>Right column</option></select>` : ''}
+      <button type="button" data-sec-move="${i}:-1" title="Move up" ${i === 0 ? 'disabled' : ''}>↑</button><button type="button" data-sec-move="${i}:1" title="Move down" ${i === count - 1 ? 'disabled' : ''}>↓</button>
+      <button type="button" data-sec-del="${i}" title="Remove this section">Remove</button></div>
+    <div class="pe-sec-body">${body}</div>
+  </div>`
+}
+
 const colorField = (path, label) => `<label>${label}<span class="pe-color"><input type="color" data-path="${path}"><input type="text" data-hex="${path}" maxlength="7" spellcheck="false"></span></label>`
 const range = (path, label, min, max, unit = '') => `<label>${label} <span class="muted small" data-out="${path}"></span><input type="range" data-path="${path}" min="${min}" max="${max}" data-unit="${unit}"></label>`
 const select = (path, label, options) => `<label>${label}<select data-path="${path}">${Object.entries(options).map(([k, v]) => `<option value="${k}">${esc(typeof v === 'string' ? v : v.label)}</option>`).join('')}</select></label>`
@@ -43,7 +118,8 @@ function cursorThumb(key, look) {
   return m ? `<img src="${m[1]}" alt="">` : ''
 }
 
-function pageHtml(tab, look) {
+let draftPage = {sections: [], layout: 'two'} // read by tabHtml for the page builder
+function tabHtml(tab, look) {
   switch (tab) {
     case 'look': return `
       <div class="section-label">Start from a ready-made look</div>
@@ -79,16 +155,46 @@ function pageHtml(tab, look) {
       <div class="section-label">Trail that follows the mouse</div>
       <div class="choices" data-choices="look.trail">${Object.entries(TRAILS).map(([k, v]) => `<button type="button" data-value="${k}">${esc(v)}</button>`).join('')}</div>`
     case 'about': return `
+      <div class="section-label">Your card</div>
       ${picture('avatar', 'Profile picture', true)}
       <label>Status <span class="muted small">(one line, like "streaming tonight")</span><input data-path="status" maxlength="${LIMITS.status}"></label>
-      <label class="pe-about">About me<textarea data-path="about" maxlength="${LIMITS.about}" placeholder="Who you are, what you play, your favorite song..."></textarea></label>
-      <p class="muted small">People see this when they click your name.</p>`
+      <label class="pe-about">Short intro <span class="muted small">(shows on your card and at the top of your page)</span><textarea data-path="about" maxlength="${LIMITS.about}" placeholder="A line or two about you"></textarea></label>
+      <div class="section-label">Banner</div>
+      ${picture('banner', 'Banner picture (wide ones work best)')}
+      <div class="pe-grid">
+        <label>Banner color<span class="pe-color"><input type="checkbox" data-opt="banner.color" title="Use your own color"><input type="color" data-path="banner.color"></span></label>
+        <label>Blend into<span class="pe-color"><input type="checkbox" data-opt="banner.color2" title="Use your own color"><input type="color" data-path="banner.color2"></span></label>
+        ${range('banner.height', 'Height', 60, 320, 'px')}
+        ${select('banner.pos', 'Picture shows its', {top: 'Top', center: 'Middle', bottom: 'Bottom'})}
+        ${select('banner.mode', 'Picture', {cover: 'Fill the banner', tile: 'Repeat it (tile)'})}
+      </div>
+      ${check('banner.showName', 'Show my picture and name on the banner')}
+      <div class="section-label">Your page</div>
+      <p class="muted small">People open it by double-clicking your name or with "Open their page". Build it from sections, then move them around.</p>
+      ${select('page.layout', 'Layout', {two: 'Two columns, like old MySpace', one: 'One column'})}
+      <div class="pe-secs">${draftPage.sections.map((sec, i) => sectionEditor(sec, i, draftPage.sections.length, draftPage.layout === 'two')).join('') || '<p class="muted small">No sections yet. Add one below.</p>'}</div>
+      ${draftPage.sections.length < LIMITS.sections ? `<div class="pe-add"><span class="muted small">Add a section:</span>${Object.entries(SECTION_TYPES).map(([k, v]) => `<button type="button" data-sec-add="${k}">${v}</button>`).join('')}</div>` : ''}
+      <div class="row"><button type="button" class="primary" id="peOpenPage">Open my full page</button></div>`
     case 'advanced': return `
       <p class="muted small">Write CSS here for anything the other tabs don't cover. It's applied to the app window in your spaces, for everyone. Pictures must be pasted in as data: links, and nothing is loaded from the internet. The toolbar and Settings always stay usable.</p>
       <textarea data-path="css" spellcheck="false" maxlength="${LIMITS.css}" placeholder="/* for example */&#10;.line .text { letter-spacing: 1px; }"></textarea>
       <p class="css-note muted" id="cssNote"></p>
       <div class="row"><button type="button" id="cssExample">Add an example</button></div>
-      <div class="section-label">Parts you can style</div>
+      <div class="section-label">Profile page style code</div>
+      <p class="muted small">CSS for your profile page only. It's used wherever someone opens your page, in any space.</p>
+      <textarea data-path="page.css" spellcheck="false" maxlength="${LIMITS.pageCss}" placeholder="/* for example */&#10;.pp-section { border: 2px dashed var(--copper); }"></textarea>
+      <p class="css-note muted" id="pageCssNote"></p>
+      <div class="row"><button type="button" id="pageCssExample">Add an example</button></div>
+      <div class="section-label">Page parts you can style</div>
+      <ul class="cheat">
+        <li><code>.pp</code> the whole page</li><li><code>.pp-banner</code> the banner</li><li><code>.pp-head</code> picture and name</li>
+        <li><code>.pp-avatar</code> your picture</li><li><code>.pp-name</code> your name</li><li><code>.pp-status</code> your status</li>
+        <li><code>.pp-intro</code> short intro</li><li><code>.pp-left</code>, <code>.pp-right</code> the columns</li><li><code>.pp-section</code> every section</li>
+        <li><code>.pp-s1</code>, <code>.pp-s2</code>… one section</li><li><code>.pp-title</code> section titles</li><li><code>.pp-text</code>, <code>.pp-video</code>, <code>.pp-song</code></li>
+        <li><code>.pp-pics img</code> pictures</li><li><code>.pp-links a</code> links</li><li><code>.pp-details th</code>, <code>td</code> details</li>
+        <li><code>.fx-rainbow</code>, <code>.fx-glow</code>… text effects</li><li>Your own classes from the <code>&lt;/&gt; Code</code> view</li>
+      </ul>
+      <div class="section-label">App parts you can style</div>
       <ul class="cheat">
         <li><code>.toolbar</code> top buttons</li><li><code>.tree-pane</code> the people list</li><li><code>.node.person</code> a person</li>
         <li><code>.node.person.speaking</code> someone talking</li><li><code>.led-dot</code> the talking light</li><li><code>.node.chan</code> a room</li>
@@ -129,13 +235,20 @@ export function openEditor(opts) {
 
   const preview = () => {
     draft = normalizeProfile(draft)
-    holdAssets([draft.look.bgImage, draft.look.chatImage, draft.look.cursorImage])
+    holdAssets(profileAssets(draft))
     const L = draft.look
     const sample = `<div class="pv"><div class="log" style="color:${L.text};font-family:${FONTS[L.font].stack.replace(/"/g, "'")}">
       <div class="line"><span class="ts">[9:41]</span> <b class="who" style="${nameStyle(draft.chat)}">&lt;${esc(opts.name)}&gt;</b> <span class="text" style="${chatStyle(draft.chat)}">gg, that was a good round</span></div>
       <div class="line"><span class="ts">[9:42]</span> <b class="who" style="color:${L.other}">&lt;Friend&gt;</b> <span class="text">rematch?</span></div></div></div>`
-    $('pePreview').innerHTML = cardHtml(draft, opts.name, esc) + sample
+    $('pePreview').innerHTML = cardHtml(draft, opts.name, esc, localAsset) + (tab === 'about' ? '' : sample)
+    if (tab === 'about') {
+      $('pePreview').insertAdjacentHTML('beforeend', `<div class="section-label">Your page</div><div class="pe-pp-wrap"><div class="pe-pp">${pageHtml(draft, opts.name, {url: localAsset, mode: 'preview', id: 'pp-preview'})}</div></div>`)
+      pageStyleEl().textContent = pageStyle(draft, localAsset, '#pp-preview').css
+    } else pageStyleEl().textContent = ''
     if (tab === 'advanced') {
+      const pr = sanitizeCss(draft.page.css, {scope: '#pp-preview', max: LIMITS.pageCss, self: ['.pp']}).removed
+      $('pageCssNote').className = `css-note ${pr.length ? 'bad' : 'muted'}`
+      $('pageCssNote').textContent = pr.length ? `Left out: ${pr.slice(0, 4).join('; ')}${pr.length > 4 ? '…' : ''}` : (draft.page.css.trim() ? 'Looks good.' : '')
       const {removed} = sanitizeCss(draft.css)
       $('cssNote').className = `css-note ${removed.length ? 'bad' : 'muted'}`
       $('cssNote').textContent = removed.length ? `Left out: ${removed.slice(0, 4).join('; ')}${removed.length > 4 ? '…' : ''}` : (draft.css.trim() ? 'Looks good.' : '')
@@ -145,12 +258,13 @@ export function openEditor(opts) {
 
   const fill = () => {
     const page = $('pePage')
-    page.innerHTML = pageHtml(tab, draft.look)
+    draftPage = draft.page
+    page.innerHTML = tabHtml(tab, draft.look)
     dlg.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === tab))
     page.querySelectorAll('[data-path]').forEach(el => {
       const v = getPath(draft, el.dataset.path)
       if (el.type === 'checkbox') el.checked = !!v
-      else if (el.type === 'color') el.value = v || (el.dataset.path.endsWith('nameColor') ? draft.look.accent : draft.look.text)
+      else if (el.type === 'color') el.value = v || ({'chat.nameColor': draft.look.accent, 'banner.color': draft.look.head, 'banner.color2': draft.look.accent}[el.dataset.path] || draft.look.text)
       else el.value = v ?? ''
       const out = page.querySelector(`[data-out="${el.dataset.path}"]`)
       if (out) out.textContent = `${v}${el.dataset.unit || ''}`
@@ -161,7 +275,7 @@ export function openEditor(opts) {
     page.querySelectorAll('[data-preset]').forEach(b => b.classList.toggle('active', draft.look.preset === b.dataset.preset))
     page.querySelectorAll('[data-thumb]').forEach(el => {
       const key = el.dataset.thumb
-      const url = key === 'avatar' ? draft.avatar : localAsset(draft.look[key])
+      const url = key === 'avatar' ? draft.avatar : key === 'banner' ? localAsset(draft.banner.image) : localAsset(draft.look[key])
       el.style.backgroundImage = url ? `url("${url}")` : ''
     })
     preview()
@@ -189,6 +303,22 @@ export function openEditor(opts) {
       const out = page.querySelector(`[data-out="${path}"]`)
       if (out) out.textContent = `${v}${el.dataset.unit || ''}`
       if (path === 'look.accent' && tab === 'cursor') return fill()
+      if (path === 'page.layout') return fill()
+      preview()
+    } else if (el.matches('[data-rt-edit]')) {
+      draft.page.sections[Number(el.dataset.s)].html = el.innerHTML
+      preview()
+    } else if (el.dataset.s !== undefined && el.dataset.k) {
+      const sec = draft.page.sections[Number(el.dataset.s)]
+      if (!sec) return
+      setPath(sec, el.dataset.k, el.type === 'checkbox' ? el.checked : el.value)
+      if (el.dataset.k === 'url' && (sec.type === 'video' || sec.type === 'song')) {
+        const note = page.querySelector(`[data-embed-note="${el.dataset.s}"]`)
+        const e = embedFor(cleanLink(el.value))
+        const sites = EMBED_SITES[sec.type]
+        note.className = `small ${el.value.trim() && !e ? 'error' : 'muted'}`
+        note.textContent = !el.value.trim() ? `Works with ${sites}.` : e ? `${e.site} ${e.kind === 'audio' ? 'player' : 'video'} found.` : `That link can't be played. Try ${sites}.`
+      }
       preview()
     } else if (el.dataset.hex) {
       const v = el.value.trim().toLowerCase()
@@ -211,6 +341,7 @@ export function openEditor(opts) {
       el.value = ''
       if (!file) return
       const sizes = {
+        banner: {maxW: 1600, maxH: 640, maxBytes: LIMITS.banner},
         avatar: {maxW: 128, maxH: 128, maxBytes: LIMITS.avatar, square: true},
         bgImage: {maxW: 1920, maxH: 1200, maxBytes: LIMITS.bgImage},
         chatImage: {maxW: 1400, maxH: 900, maxBytes: LIMITS.chatImage},
@@ -218,16 +349,93 @@ export function openEditor(opts) {
       }[key]
       try {
         const data = await pictureFrom(file, sizes)
-        if (key === 'avatar') draft.avatar = data
+        // The draft is rebuilt while we wait, so read it only after the picture is stored
+        const ref = key === 'avatar' ? data : await storeAsset(data)
+        if (key === 'avatar') draft.avatar = ref
+        else if (key === 'banner') draft.banner.image = ref
         else {
-          draft.look[key] = await storeAsset(data)
+          draft.look[key] = ref
           if (key === 'cursorImage') draft.look.cursor = 'custom'
         }
         fill()
       } catch (err) {
         alertLine(err.message)
       }
+    } else if (el.dataset.picsFile !== undefined) {
+      const idx = Number(el.dataset.picsFile)
+      const files = [...el.files].slice(0, 9 - (draft.page.sections[idx]?.images.length || 0))
+      el.value = ''
+      const refs = []
+      for (const file of files) {
+        try {
+          refs.push(await storeAsset(await pictureFrom(file, {maxW: 1400, maxH: 1400, maxBytes: LIMITS.picture})))
+        } catch (err) { alertLine(err.message) }
+      }
+      // The draft is rebuilt while we wait, so look the section up again now
+      const sec = draft.page.sections[idx]
+      if (sec && sec.type === 'pictures') sec.images.push(...refs.slice(0, 9 - sec.images.length))
+      fill()
+    } else if (el.dataset.rt) {
+      const i = Number(el.closest('[data-rt-bar]').dataset.rtBar)
+      const v = el.value
+      if (el.tagName === 'SELECT') el.value = ''
+      if (!v) return
+      if (el.dataset.rt === 'block') rtExec(i, 'formatBlock', `<${v}>`)
+      else if (el.dataset.rt === 'size') rtExec(i, 'fontSize', v)
+      else if (el.dataset.rt === 'font') rtExec(i, 'fontName', FONTS[v].stack)
+      else if (el.dataset.rt === 'fx') rtWrap(i, v)
+      else rtExec(i, el.dataset.rt, v)
     }
+  })
+
+  // ---------- the text sections' toolbar ----------
+  let savedRange = null
+  let savedEdit = null
+  const onSelection = () => {
+    const sel = getSelection()
+    if (!sel.rangeCount || !sel.anchorNode) return
+    const node = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement
+    const ed = node?.closest?.('[data-rt-edit]')
+    if (ed && page.contains(ed)) { savedRange = sel.getRangeAt(0).cloneRange(); savedEdit = ed }
+  }
+  document.addEventListener('selectionchange', onSelection)
+  const editFor = i => page.querySelector(`[data-rt-edit][data-s="${i}"]`)
+  function rtRestore(i) {
+    const ed = editFor(i)
+    if (!ed || ed.hidden) return null
+    ed.focus()
+    if (savedEdit === ed && savedRange) {
+      const sel = getSelection()
+      sel.removeAllRanges()
+      sel.addRange(savedRange)
+    }
+    return ed
+  }
+  function rtSync(ed) {
+    draft.page.sections[Number(ed.dataset.s)].html = ed.innerHTML
+    preview()
+  }
+  function rtExec(i, cmd, value = null) {
+    const ed = rtRestore(i)
+    if (!ed) return
+    document.execCommand('styleWithCSS', false, cmd !== 'fontSize')
+    document.execCommand(cmd, false, value)
+    rtSync(ed)
+  }
+  function rtWrap(i, cls) {
+    const ed = rtRestore(i)
+    const sel = getSelection()
+    if (!ed || !sel.rangeCount || sel.getRangeAt(0).collapsed) return alertLine('Select some text first, then pick an effect.')
+    const r = sel.getRangeAt(0)
+    const span = document.createElement('span')
+    span.className = cls
+    span.append(r.extractContents())
+    r.insertNode(span)
+    rtSync(ed)
+  }
+  page.addEventListener('mousedown', e => {
+    // Keeps the text selected while a toolbar button is pressed.
+    if (e.target.closest('.rt-bar button')) e.preventDefault()
   })
   page.addEventListener('click', e => {
     const b = e.target.closest('button')
@@ -248,10 +456,93 @@ export function openEditor(opts) {
     if (b.dataset.clear) {
       const key = b.dataset.clear
       if (key === 'avatar') draft.avatar = null
+      else if (key === 'banner') draft.banner.image = null
       else {
         draft.look[key] = null
         if (key === 'cursorImage' && draft.look.cursor === 'custom') draft.look.cursor = 'normal'
       }
+      return fill()
+    }
+    if (b.dataset.secAdd) {
+      draft.page.sections.push(newSection(b.dataset.secAdd))
+      fill()
+      page.querySelector('.pe-sec:last-of-type')?.scrollIntoView({block: 'nearest'})
+      return
+    }
+    if (b.dataset.secDel !== undefined) {
+      draft.page.sections.splice(Number(b.dataset.secDel), 1)
+      return fill()
+    }
+    if (b.dataset.secMove) {
+      const [i, d] = b.dataset.secMove.split(':').map(Number)
+      const list = draft.page.sections
+      if (list[i + d]) [list[i], list[i + d]] = [list[i + d], list[i]]
+      return fill()
+    }
+    if (b.dataset.rowAdd) {
+      const [i, key] = b.dataset.rowAdd.split(':')
+      draft.page.sections[Number(i)][key].push(key === 'items' ? {label: '', url: ''} : {label: '', value: ''})
+      return fill()
+    }
+    if (b.dataset.rowDel) {
+      const [i, key, j] = b.dataset.rowDel.split(':')
+      draft.page.sections[Number(i)][key].splice(Number(j), 1)
+      return fill()
+    }
+    if (b.dataset.picsAdd !== undefined) return page.querySelector(`[data-pics-file="${b.dataset.picsAdd}"]`).click()
+    if (b.dataset.picDel) {
+      const [i, j] = b.dataset.picDel.split(':').map(Number)
+      draft.page.sections[i].images.splice(j, 1)
+      return fill()
+    }
+    if (b.dataset.cmd) return rtExec(Number(b.closest('[data-rt-bar]').dataset.rtBar), b.dataset.cmd)
+    if (b.dataset.rtLink !== undefined) {
+      const row = b.closest('.pe-sec').querySelector('.rt-linkrow')
+      row.hidden = false
+      row.querySelector('input').focus()
+      return
+    }
+    if (b.dataset.rtLinkcancel !== undefined) { b.closest('.rt-linkrow').hidden = true; return }
+    if (b.dataset.rtLinkadd !== undefined) {
+      const row = b.closest('.rt-linkrow')
+      let url = row.querySelector('input').value.trim()
+      if (url && !/^(https?:\/\/|mailto:)/i.test(url)) url = `https://${url}`
+      if (!/^(https?:\/\/|mailto:)[^\s"'<>]+$/i.test(url)) return alertLine('That link should start with https://')
+      row.hidden = true
+      row.querySelector('input').value = ''
+      const i = Number(b.closest('.pe-sec').dataset.sec)
+      const ed = rtRestore(i)
+      if (!ed) return
+      if (getSelection().rangeCount && !getSelection().getRangeAt(0).collapsed) document.execCommand('createLink', false, url)
+      else document.execCommand('insertHTML', false, `<a href="${esc(url)}">${esc(url)}</a>`)
+      return rtSync(ed)
+    }
+    if (b.dataset.rtCode !== undefined) {
+      const box = b.closest('.pe-sec')
+      const ed = box.querySelector('[data-rt-edit]')
+      const ta = box.querySelector('.rt-code')
+      const i = Number(box.dataset.sec)
+      if (!ed.hidden) {
+        ta.value = cleanHtml(ed.innerHTML, LIMITS.text).replace(/(<\/(p|div|h[1-4]|li|ul|ol|blockquote|table|tr)>|<br>)/g, '$1\n')
+        ed.hidden = true
+        ta.hidden = false
+        b.classList.add('active')
+        box.querySelectorAll('.rt-bar [data-cmd], .rt-bar select, .rt-bar input, [data-rt-link]').forEach(c => { c.disabled = true })
+        ta.focus()
+      } else {
+        ed.innerHTML = cleanHtml(ta.value, LIMITS.text)
+        draft.page.sections[i].html = ed.innerHTML
+        ed.hidden = false
+        ta.hidden = true
+        b.classList.remove('active')
+        box.querySelectorAll('.rt-bar [data-cmd], .rt-bar select, .rt-bar input, [data-rt-link]').forEach(c => { c.disabled = false })
+        preview()
+      }
+      return
+    }
+    if (b.id === 'peOpenPage') return opts.openPage?.(normalizeProfile(draft))
+    if (b.id === 'pageCssExample') {
+      draft.page.css = (draft.page.css.trim() ? draft.page.css + '\n\n' : '') + EXAMPLE_PAGE_CSS
       return fill()
     }
     if (b.id === 'cssExample') {
@@ -274,18 +565,27 @@ export function openEditor(opts) {
     holdAssets([])
     dlg.close()
   }
+  const pageStyleEl = () => {
+    let el = document.getElementById('pePageStyle')
+    if (!el) { el = document.createElement('style'); el.id = 'pePageStyle'; document.head.append(el) }
+    return el
+  }
   $('peCancel').onclick = close
   $('peSave').onclick = () => {
     saved = true
     opts.onSave(normalizeProfile(draft))
     close()
   }
-  dlg.onclose = () => { if (!saved) opts.onClose() }
+  dlg.onclose = () => {
+    document.removeEventListener('selectionchange', onSelection)
+    pageStyleEl().textContent = ''
+    if (!saved) opts.onClose()
+  }
 
   $('peExport').onclick = () => {
     const d = normalizeProfile(draft)
     const assets = {}
-    for (const ref of [d.look.bgImage, d.look.chatImage, d.look.cursorImage]) if (ref && localAsset(ref)) assets[ref] = localAsset(ref)
+    for (const ref of profileAssets(d)) if (localAsset(ref)) assets[ref] = localAsset(ref)
     const {pid, ...rest} = d
     void pid
     const blob = new Blob([JSON.stringify({lodgeProfile: 1, profile: rest, assets}, null, 1)], {type: 'application/json'})
@@ -309,6 +609,8 @@ export function openEditor(opts) {
       }
       const p = normalizeProfile({...data.profile, pid: draft.pid})
       for (const k of ['bgImage', 'chatImage', 'cursorImage']) if (p.look[k] && !localAsset(p.look[k])) p.look[k] = null
+      if (p.banner.image && !localAsset(p.banner.image)) p.banner.image = null
+      for (const sec of p.page.sections) if (sec.images) sec.images = sec.images.filter(localAsset)
       p.look = normalizeLook(p.look)
       draft = p
       fill()

@@ -1,6 +1,8 @@
 import {openRoom, newRoomCode, cleanCode, appUrl} from './room.js'
-import {loadProfile, saveProfile, normalizeProfile, normalizeChat, applyLook, localAsset, acceptAsset, chatStyle, nameStyle, cardHtml} from './profile.js'
+import {loadProfile, saveProfile, normalizeProfile, normalizeChat, applyLook, localAsset, acceptAsset, chatStyle, nameStyle, cardHtml,
+  pageRefFor, acceptPage, cachedPage, pageIsEmpty} from './profile.js'
 import {openEditor} from './editor.js'
+import {showPage, pageShownFor, refreshPagePictures, setupPageDialog} from './page.js'
 
 const $ = id => document.getElementById(id)
 const VOICE_CAP = 6
@@ -10,7 +12,7 @@ const HISTORY_CAP = 300
 
 const settings = Object.assign({
   name: '', mic: '', speaker: '', mode: 'vad', pttKey: 'Backquote', threshold: 0.02,
-  noise: true, sounds: true, volumes: {}, recent: [], ownerStyle: true, owned: []
+  noise: true, sounds: true, volumes: {}, recent: [], ownerStyle: true, owned: [], embeds: true, autoplay: true
 }, JSON.parse(localStorage.getItem('lodge.settings') || '{}'))
 const saveSettings = () => localStorage.setItem('lodge.settings', JSON.stringify(settings))
 
@@ -59,9 +61,16 @@ let theme = null // shared: the space owner's look {ownerPid, ownerName, look, c
 let previewing = null // the editor's draft while it's open
 let plainNow = false // Ctrl+Shift+L: show your own look in someone else's space for a while
 
+// Your page goes out as text on request, checked against this fingerprint.
+let myPage = {json: '', ref: null}
+async function refreshPageRef() {
+  if (pageIsEmpty(profile.page)) { myPage = {json: '', ref: null}; return }
+  const json = JSON.stringify(profile.page)
+  myPage = {json, ref: await pageRefFor(json)}
+}
 const publicProfile = () => {
-  const {pid, status, about, avatar, chat, look} = profile
-  return {pid, status, about, avatar, chat, look}
+  const {pid, status, about, avatar, chat, look, banner} = profile
+  return {pid, status, about, avatar, chat, look, banner, pageRef: myPage.ref}
 }
 const profileOf = id => (id === me ? publicProfile() : normalizeProfile(profileState?.get(id)))
 const ownerUserId = () => {
@@ -101,6 +110,8 @@ async function askAsset(ref, prefer) {
       const data = await act.asset.request(ref, {target, timeoutMs: 20000})
       if (typeof data === 'string' && await acceptAsset(ref, data)) {
         refreshLook()
+        refreshPagePictures()
+        renderInfo()
         return
       }
     } catch {}
@@ -112,9 +123,35 @@ async function publishTheme() {
   try { await theme.set({ownerPid: profile.pid, ownerName: settings.name, look: profile.look, css: profile.css}) } catch (err) { toast(`Couldn't share your look: ${err.message}`) }
 }
 
+// A picture for someone's card or page: from this computer, or asked for from them.
+const pictureFrom = owner => ref => localAsset(ref) || (askAsset(ref, owner), null)
+
+// Opens a person's profile page. Their page text is fetched from them the first time.
+async function openPage(id) {
+  const m = members()[id]
+  const name = id === me ? settings.name : m?.name || 'Someone'
+  const view = {url: pictureFrom(id), mode: settings.embeds ? 'on' : 'click', autoplay: settings.autoplay && settings.embeds}
+  if (id === me) return showPage({...profile}, name, view)
+  const p = profileOf(id)
+  if (!p.pageRef) return showPage(p, name, view)
+  const have = cachedPage(p.pageRef)
+  if (have) return showPage({...p, page: have}, name, view)
+  showPage(p, name, {...view, loading: true})
+  try {
+    const json = await act.asset.request(p.pageRef, {target: id, timeoutMs: 20000})
+    const page = await acceptPage(p.pageRef, json)
+    if (pageShownFor() !== p.pid) return
+    showPage({...p, page: page || undefined}, name, view)
+    if (!page) toast("Couldn't load their page.")
+  } catch {
+    if (pageShownFor() === p.pid) { showPage(p, name, view); toast("Couldn't load their page. They may have just left.") }
+  }
+}
+
 function editProfile() {
   openEditor({
     profile,
+    openPage: draft => showPage(draft, room ? settings.name : cleanName($('nameInput').value || settings.name), {url: ref => localAsset(ref), mode: settings.embeds ? 'on' : 'click', autoplay: false}),
     name: room ? settings.name : cleanName($('nameInput').value || settings.name),
     onPreview: draft => { previewing = draft; refreshLook() },
     onClose: () => { previewing = null; refreshLook() },
@@ -122,6 +159,7 @@ function editProfile() {
       previewing = null
       profile = {...p, pid: profile.pid}
       if (!saveProfile(profile)) toast("Your pictures are too big to keep on this computer. Try smaller ones.")
+      await refreshPageRef()
       refreshLook()
       if (room) {
         await profileState?.set(publicProfile()).catch(err => toast(`Couldn't share your profile: ${err.message}`))
@@ -249,7 +287,11 @@ async function enterSpace(rawCode, {own = false} = {}) {
   act.msg = room.makeAction('msg')
   act.history = room.makeAction('history', {kind: 'request'})
   act.asset = room.makeAction('asset', {kind: 'request'})
-  act.asset.onRequest(ref => (typeof ref === 'string' ? localAsset(ref) : null) || null)
+  act.asset.onRequest(ref => {
+    if (typeof ref !== 'string') return null
+    if (ref === myPage.ref) return myPage.json
+    return localAsset(ref) || null
+  })
   profileState = room.makeUserState('profile', null, {maxBytes: 40000})
   theme = room.makeState('theme', null, {
     maxBytes: 24000,
@@ -258,6 +300,7 @@ async function enterSpace(rawCode, {own = false} = {}) {
   })
 
   await member.set({role: 'member', name: settings.name, voice: null, muted: false, deaf: false, speaking: false, cam: false, screen: false})
+  await refreshPageRef()
   await profileState.set(publicProfile()).catch(() => {})
   profileState.onChange((value, c) => {
     if (!c.self && value?.pid && value.pid === theme.get()?.ownerPid) refreshLook()
@@ -451,7 +494,9 @@ $('tree').addEventListener('click', e => {
 })
 $('tree').addEventListener('dblclick', e => {
   const n = e.target.closest('[data-voice]')
-  if (n) joinVoice(n.dataset.voice)
+  if (n) return joinVoice(n.dataset.voice)
+  const who = e.target.closest('[data-person]')
+  if (who) openPage(who.dataset.person)
 })
 
 let draggingVol = false
@@ -498,8 +543,8 @@ function renderInfo() {
     if (!m) { selected = 'space'; return renderInfo() }
     const status = m.deaf ? 'Speakers muted' : m.muted ? 'Mic muted' : m.speaking ? 'Talking' : m.voice ? 'Listening' : 'Not in a room'
     const vol = Math.round((settings.volumes[id] ?? 1) * 100)
-    html = `${cardHtml(profileOf(id), m.name, esc)}
-      ${id === me ? '<div class="row"><button type="button" id="infoEditProfile">Edit your profile</button></div>' : ''}
+    html = `${cardHtml(profileOf(id), m.name, esc, pictureFrom(id))}
+      <div class="row"><button type="button" class="primary" id="infoOpenPage">${id === me ? 'Open your page' : 'Open their page'}</button>${id === me ? '<button type="button" id="infoEditProfile">Edit your profile</button>' : ''}</div>
       <dl><dt>Room</dt><dd>${esc(m.voice || 'None')}</dd><dt>Status</dt><dd>${status}</dd>
       ${m.cam || m.screen ? `<dt>Sharing</dt><dd>${m.cam ? 'Camera' : 'Screen'}</dd>` : ''}</dl>
       ${id !== me ? `<label>Volume for ${esc(m.name)} <span class="vol-row"><input type="range" class="vol" min="0" max="100" value="${vol}" data-vol="${esc(id)}"><span class="muted small" id="volVal">${vol}%</span></span></label>` : ''}
@@ -517,6 +562,7 @@ function renderInfo() {
   if ($('infoLeave')) $('infoLeave').onclick = leaveVoice
   if ($('infoInvite')) $('infoInvite').onclick = invite
   if ($('infoEditProfile')) $('infoEditProfile').onclick = editProfile
+  if ($('infoOpenPage')) $('infoOpenPage').onclick = () => openPage(selected.slice(7))
   if ($('infoOwnLook')) $('infoOwnLook').onclick = toggleOwnLook
   if ($('infoObs')) $('infoObs').onclick = e => {
     const id = selected.slice(7)
@@ -883,6 +929,8 @@ $('settingsBtn').onclick = async () => {
   $('noiseFilter').checked = settings.noise
   $('joinSounds').checked = settings.sounds
   $('ownerStyle').checked = settings.ownerStyle
+  $('embedsOn').checked = settings.embeds
+  $('autoplayOn').checked = settings.autoplay
   try { if (!voice.mic) await openMic() } catch {}
   await fillDevices().catch(() => {})
   $('settings').showModal()
@@ -897,7 +945,10 @@ $('threshold').oninput = () => {
 $('noiseFilter').onchange = async () => { settings.noise = $('noiseFilter').checked; saveSettings(); if (voice.mic) await openMic().catch(() => {}) }
 $('joinSounds').onchange = () => { settings.sounds = $('joinSounds').checked; saveSettings() }
 $('ownerStyle').onchange = () => { settings.ownerStyle = $('ownerStyle').checked; plainNow = false; saveSettings(); refreshLook(); renderInfo() }
+$('embedsOn').onchange = () => { settings.embeds = $('embedsOn').checked; saveSettings() }
+$('autoplayOn').onchange = () => { settings.autoplay = $('autoplayOn').checked; saveSettings() }
 $('profileBtn').onclick = editProfile
+setupPageDialog()
 $('lobbyProfileBtn').onclick = editProfile
 window.addEventListener('keydown', e => {
   if (e.ctrlKey && e.shiftKey && e.code === 'KeyL') {
@@ -983,7 +1034,7 @@ async function checkForUpdate() {
     const v = await r.json()
     if (!v.sha || myVersion.sha === 'dev' || v.sha === myVersion.sha) return
     // On the connect screen nothing is lost, so just load the new version.
-    if (!room && !$('profileDialog').open && !document.activeElement?.matches('input')) location.reload()
+    if (!room && !$('profileDialog').open && !$('pageDialog').open && !document.activeElement?.matches('input')) location.reload()
     else $('updateBtn').hidden = false
   } catch {}
 }
