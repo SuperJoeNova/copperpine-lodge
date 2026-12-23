@@ -13,6 +13,13 @@ One space with a channel tree: rooms, and who's in each, with a chat log under i
   relays only introduce people; voice, video and chat never pass through them.
   Add `?relay=wss://your-host` to a link to use your own relay (`npm run relay` starts one).
 
+## On Windows, Mac or Android
+
+Open https://superjoenova.github.io/copperpine-lodge/ in Chrome or Edge. To keep it as an
+app, press **Install app** on the connect screen (or the install icon in the address bar).
+Lodge then has its own window, icon and Start menu entry, and updates itself like the web
+version does.
+
 ## Profiles and looks
 
 Click **Profile** (in the toolbar, or on the connect screen) to dress up Lodge, old MySpace style.

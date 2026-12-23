@@ -950,6 +950,26 @@ $('autoplayOn').onchange = () => { settings.autoplay = $('autoplayOn').checked; 
 $('profileBtn').onclick = editProfile
 setupPageDialog()
 $('lobbyProfileBtn').onclick = editProfile
+
+// ---------- install as an app (Chrome and Edge on Windows, Linux, Mac and Android) ----------
+// The Linux app already runs in its own window from 127.0.0.1, so this is for the web version.
+let installPrompt = null
+const onLocalRunner = ['127.0.0.1', 'localhost'].includes(location.hostname)
+const runningInstalled = () => matchMedia('(display-mode: standalone)').matches
+if (!onLocalRunner && 'serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {})
+addEventListener('beforeinstallprompt', e => {
+  e.preventDefault()
+  installPrompt = e
+  $('installBtn').hidden = onLocalRunner || runningInstalled()
+})
+addEventListener('appinstalled', () => { installPrompt = null; $('installBtn').hidden = true })
+$('installBtn').onclick = async () => {
+  if (!installPrompt) return
+  installPrompt.prompt()
+  await installPrompt.userChoice.catch(() => {})
+  installPrompt = null
+  $('installBtn').hidden = true
+}
 window.addEventListener('keydown', e => {
   if (e.ctrlKey && e.shiftKey && e.code === 'KeyL') {
     e.preventDefault()

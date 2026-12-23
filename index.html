@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CopperPine Lodge</title>
   <link rel="icon" href="./icon.svg?v=cabin" type="image/svg+xml">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <meta name="theme-color" content="#05491A">
   <link rel="stylesheet" href="./src/style.css">
 </head>
 <body>
@@ -17,6 +19,7 @@
         <label>Space code <input id="codeInput" placeholder="leave empty to start a new space"></label>
         <div class="row end">
           <button id="lobbyProfileBtn" type="button">Profile</button>
+          <button id="installBtn" type="button" title="Put Lodge in your Start menu or app list with its own window" hidden>Install app</button>
           <span class="spacer"></span>
           <button id="createBtn">New space</button>
           <button id="joinBtn" class="primary">Connect</button>
