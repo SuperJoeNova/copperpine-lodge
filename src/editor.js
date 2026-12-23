@@ -3,7 +3,7 @@
 import {
   FONTS, PATTERNS, TRAILS, CURSORS, PRESETS, LIMITS, SECTION_TYPES, presetLook, normalizeProfile, normalizeLook,
   pictureFrom, storeAsset, localAsset, acceptAsset, holdAssets, sanitizeCss, chatStyle, nameStyle, cardHtml, lookCss,
-  newSection, profileAssets
+  newSection, profileAssets, pageColors
 } from './profile.js'
 import {cleanHtml, cleanLink, embedFor, EMBED_SITES} from './html.js'
 import {pageHtml, pageStyle} from './page.js'
@@ -12,7 +12,7 @@ const $ = id => document.getElementById(id)
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c])
 
 const TABS = [
-  ['look', 'Look'], ['background', 'Background'], ['chat', 'Chat text'], ['cursor', 'Cursor'], ['about', 'About me and page'], ['advanced', 'Advanced']
+  ['look', 'Look'], ['background', 'Background'], ['chat', 'Chat text'], ['cursor', 'Cursor'], ['card', 'Card and banner'], ['page', 'My page'], ['advanced', 'Advanced']
 ]
 
 const EXAMPLE_CSS = `/* Your own style code (CSS). It only changes the app window. */
@@ -70,7 +70,7 @@ const toolbar = i => `<div class="rt-bar" data-rt-bar="${i}">
 </div>
 <div class="rt-linkrow" hidden><input placeholder="https://..." data-rt-linkurl><button type="button" data-rt-linkadd>Add link</button><button type="button" data-rt-linkcancel>Cancel</button></div>`
 
-function sectionEditor(s, i, count, two) {
+function sectionEditor(s, i, count, two, open) {
   const k = (key, v = '') => `data-s="${i}" data-k="${key}"`
   let body = ''
   if (s.type === 'text') {
@@ -95,18 +95,25 @@ function sectionEditor(s, i, count, two) {
     body = `${s.rows.map((r, j) => `<div class="pe-row"><input ${k(`rows.${j}.label`)} value="${esc(r.label)}" placeholder="Label" class="short"><input ${k(`rows.${j}.value`)} value="${esc(r.value)}" placeholder="What goes here"><button type="button" data-row-del="${i}:rows:${j}" title="Remove">✕</button></div>`).join('')}
       ${s.rows.length < 20 ? `<button type="button" data-row-add="${i}:rows">Add a row</button>` : ''}`
   }
-  return `<div class="pe-sec" data-sec="${i}">
-    <div class="pe-sec-head"><span class="pe-sec-type">${SECTION_TYPES[s.type]}</span>
-      <input ${k('title')} value="${esc(s.title)}" placeholder="Title (optional)" maxlength="60">
-      ${two ? `<select ${k('side')}><option value="left" ${s.side === 'left' ? 'selected' : ''}>Left column</option><option value="right" ${s.side !== 'left' ? 'selected' : ''}>Right column</option></select>` : ''}
+  const where = two ? (s.side === 'left' ? 'left column' : 'right column') : ''
+  return `<div class="pe-sec ${open ? 'open' : ''}" data-sec="${i}">
+    <div class="pe-sec-head">
+      <button type="button" class="pe-sec-toggle" data-sec-open="${i}" title="${open ? 'Close' : 'Edit'} this section"><span class="pe-sec-type">${SECTION_TYPES[s.type]}</span><span class="pe-sec-name">${esc(s.title) || '<i>No title</i>'}</span>${where ? `<span class="muted small">${where}</span>` : ''}<span class="pe-sec-chev">${open ? 'Done ▴' : 'Edit ▾'}</span></button>
       <button type="button" data-sec-move="${i}:-1" title="Move up" ${i === 0 ? 'disabled' : ''}>↑</button><button type="button" data-sec-move="${i}:1" title="Move down" ${i === count - 1 ? 'disabled' : ''}>↓</button>
-      <button type="button" data-sec-del="${i}" title="Remove this section">Remove</button></div>
-    <div class="pe-sec-body">${body}</div>
+      <button type="button" data-sec-del="${i}" title="Remove this section">✕</button></div>
+    ${open ? `<div class="pe-sec-body">
+      <div class="pe-row"><input ${k('title')} value="${esc(s.title)}" placeholder="Title (leave empty for none)" maxlength="60">
+      ${two ? `<select ${k('side')}><option value="left" ${s.side === 'left' ? 'selected' : ''}>Left column</option><option value="right" ${s.side !== 'left' ? 'selected' : ''}>Right column</option></select>` : ''}</div>
+      ${body}</div>` : ''}
   </div>`
 }
 
-const colorField = (path, label) => `<label>${label}<span class="pe-color"><input type="color" data-path="${path}"><input type="text" data-hex="${path}" maxlength="7" spellcheck="false"></span></label>`
-const range = (path, label, min, max, unit = '') => `<label>${label} <span class="muted small" data-out="${path}"></span><input type="range" data-path="${path}" min="${min}" max="${max}" data-unit="${unit}"></label>`
+const colorField = (path, label, hint = '') => `<label>${label}<span class="pe-color"><input type="color" data-path="${path}"><input type="text" data-hex="${path}" maxlength="7" spellcheck="false"></span>${hint ? `<span class="pe-hint">${hint}</span>` : ''}</label>`
+// A color that can follow your look: tick "Own color" to pick one.
+const optColor = (path, label, follows) => `<div class="pe-field"><span>${label}</span><span class="pe-color"><label class="check own"><input type="checkbox" data-opt="${path}"> Own color</label><input type="color" data-path="${path}"></span><span class="pe-hint">Not ticked: ${follows}</span></div>`
+// invert: the slider shows "see-through" while the profile stores how solid it is.
+const range = (path, label, min, max, unit = '', invert = false) => `<label>${label} <span class="muted small" data-out="${path}"></span><input type="range" data-path="${path}" min="${min}" max="${max}" data-unit="${unit}" ${invert ? 'data-invert' : ''}></label>`
+const seeThrough = (path, label, invert = false) => range(path, label, 0, 100, '%', invert)
 const select = (path, label, options) => `<label>${label}<select data-path="${path}">${Object.entries(options).map(([k, v]) => `<option value="${k}">${esc(typeof v === 'string' ? v : v.label)}</option>`).join('')}</select></label>`
 const check = (path, label) => `<label class="check"><input type="checkbox" data-path="${path}"> ${label}</label>`
 const picture = (key, label, round = false) => `<div><div class="section-label">${label}</div><div class="pic-row"><span class="pic-thumb ${round ? 'round' : ''}" data-thumb="${key}"></span>
@@ -119,6 +126,9 @@ function cursorThumb(key, look) {
 }
 
 let draftPage = {sections: [], layout: 'two'} // read by tabHtml for the page builder
+let openSec = -1 // the page section being edited
+let prevLook = null // the look before a ready-made one, for Undo
+let pageColorsOpen = false
 function tabHtml(tab, look) {
   switch (tab) {
     case 'look': return `
@@ -127,11 +137,14 @@ function tabHtml(tab, look) {
         const l = presetLook(k)
         return `<button type="button" class="preset" data-preset="${k}"><span class="swatch"><i style="background:${l.bg}"></i><i style="background:${l.panel}"></i><i style="background:${l.accent}"></i><i style="background:${l.text}"></i></span><span>${esc(p.label)}</span></button>`
       }).join('')}</div>
-      <div class="section-label">Colors</div>
-      <div class="pe-grid">${colorField('look.accent', 'Highlight')}${colorField('look.bg', 'Background')}${colorField('look.panel', 'Panels')}${colorField('look.head', 'Top and bottom bars')}${colorField('look.text', 'Text')}${colorField('look.other', "Other people's names")}</div>
+      <p class="pe-hint">A ready-made look sets your colors, font, background, chat area, cursor and trail. Your card, banner and page keep their own settings.${prevLook ? ' <button type="button" id="presetUndo">Undo</button>' : ''}</p>
+      <div class="section-label">App colors</div>
+      <div class="pe-grid">${colorField('look.accent', 'Highlight', 'Buttons, selected names, your name in chat')}${colorField('look.bg', 'Background', 'Behind everything')}${colorField('look.panel', 'Panels', 'People list, chat and side panel')}${colorField('look.head', 'Top and bottom bars', 'Toolbar and status bar')}${colorField('look.text', 'Text', 'All writing in the app')}${colorField('look.other', "Other people's names", 'Names of others in chat')}</div>
+      <div class="section-label">See-through</div>
+      <div class="pe-grid">${seeThrough('look.see', 'Panels', true)}${seeThrough('look.headSee', 'Top and bottom bars', true)}</div>
+      <p class="pe-hint">0% is solid. Higher lets your background show through.</p>
       <div class="section-label">Text and shape</div>
-      <div class="pe-grid">${select('look.font', 'Font', FONTS)}${range('look.size', 'Text size', 11, 20, 'px')}${range('look.radius', 'Rounded corners', 0, 18, 'px')}${range('look.see', 'Panels see-through', 30, 100, '%')}</div>
-      <p class="muted small">Lower "see-through" lets your background show behind the panels.</p>`
+      <div class="pe-grid">${select('look.font', 'Font', FONTS)}${range('look.size', 'Text size', 11, 20, 'px')}${range('look.radius', 'Rounded corners', 0, 18, 'px')}</div>`
     case 'background': return `
       <div class="pe-grid">${select('look.pattern', 'Pattern', PATTERNS)}${colorField('look.patternColor', 'Pattern color')}</div>
       ${picture('bgImage', 'Background picture')}
@@ -139,14 +152,12 @@ function tabHtml(tab, look) {
       <p class="muted small">Animated GIFs keep moving if they're under about 330 KB. Bigger pictures get shrunk.</p>`
     case 'chat': return `
       <div class="section-label">How your messages look to everyone</div>
+      <p class="pe-hint">These only change your messages in chat.</p>
       <div class="pe-grid">${select('chat.font', 'Font', {inherit: 'Same as the space', ...FONTS})}${range('chat.size', 'Size', 80, 150, '%')}</div>
-      <div class="pe-grid">
-        <label>Text color<span class="pe-color"><input type="checkbox" data-opt="chat.color" title="Use your own color"><input type="color" data-path="chat.color"></span></label>
-        <label>Name color<span class="pe-color"><input type="checkbox" data-opt="chat.nameColor" title="Use your own color"><input type="color" data-path="chat.nameColor"></span></label>
-      </div>
+      <div class="pe-grid">${optColor('chat.color', 'Message color', 'your Text color from Look')}${optColor('chat.nameColor', 'Your name in chat', 'your Highlight color from Look')}</div>
       <div class="row">${check('chat.bold', 'Bold')}${check('chat.italic', 'Italic')}${check('chat.glow', 'Glow')}</div>
       <div class="section-label">Chat area in your spaces</div>
-      <div class="pe-grid">${colorField('look.chatBg', 'Chat background')}${range('look.chatSee', 'Solid', 0, 100, '%')}</div>
+      <div class="pe-grid">${colorField('look.chatBg', 'Chat background')}${seeThrough('look.chatSee', 'Chat area see-through', true)}</div>
       ${picture('chatImage', 'Chat background picture')}`
     case 'cursor': return `
       <div class="section-label">Mouse cursor</div>
@@ -154,27 +165,45 @@ function tabHtml(tab, look) {
       ${picture('cursorImage', 'Your own cursor picture (shrunk to 32 × 32)')}
       <div class="section-label">Trail that follows the mouse</div>
       <div class="choices" data-choices="look.trail">${Object.entries(TRAILS).map(([k, v]) => `<button type="button" data-value="${k}">${esc(v)}</button>`).join('')}</div>`
-    case 'about': return `
-      <div class="section-label">Your card</div>
+    case 'card': return `
+      <p class="pe-hint">Your card shows when someone clicks your name. It uses your page colors from My page.</p>
       ${picture('avatar', 'Profile picture', true)}
       <label>Status <span class="muted small">(one line, like "streaming tonight")</span><input data-path="status" maxlength="${LIMITS.status}"></label>
       <label class="pe-about">Short intro <span class="muted small">(shows on your card and at the top of your page)</span><textarea data-path="about" maxlength="${LIMITS.about}" placeholder="A line or two about you"></textarea></label>
       <div class="section-label">Banner</div>
       ${picture('banner', 'Banner picture (wide ones work best)')}
       <div class="pe-grid">
-        <label>Banner color<span class="pe-color"><input type="checkbox" data-opt="banner.color" title="Use your own color"><input type="color" data-path="banner.color"></span></label>
-        <label>Blend into<span class="pe-color"><input type="checkbox" data-opt="banner.color2" title="Use your own color"><input type="color" data-path="banner.color2"></span></label>
-        ${range('banner.height', 'Height', 60, 320, 'px')}
+        ${optColor('banner.color', 'Banner color', 'your bar color from Look')}
+        ${optColor('banner.color2', 'Fades into', 'your Highlight color from Look')}
+        ${range('banner.height', 'Height on your page', 60, 320, 'px')}
+        ${seeThrough('banner.see', 'Banner see-through')}
         ${select('banner.pos', 'Picture shows its', {top: 'Top', center: 'Middle', bottom: 'Bottom'})}
         ${select('banner.mode', 'Picture', {cover: 'Fill the banner', tile: 'Repeat it (tile)'})}
       </div>
-      ${check('banner.showName', 'Show my picture and name on the banner')}
-      <div class="section-label">Your page</div>
-      <p class="muted small">People open it by double-clicking your name or with "Open their page". Build it from sections, then move them around.</p>
-      ${select('page.layout', 'Layout', {two: 'Two columns, like old MySpace', one: 'One column'})}
-      <div class="pe-secs">${draftPage.sections.map((sec, i) => sectionEditor(sec, i, draftPage.sections.length, draftPage.layout === 'two')).join('') || '<p class="muted small">No sections yet. Add one below.</p>'}</div>
-      ${draftPage.sections.length < LIMITS.sections ? `<div class="pe-add"><span class="muted small">Add a section:</span>${Object.entries(SECTION_TYPES).map(([k, v]) => `<button type="button" data-sec-add="${k}">${v}</button>`).join('')}</div>` : ''}
-      <div class="row"><button type="button" class="primary" id="peOpenPage">Open my full page</button></div>`
+      <p class="pe-hint">The two colors show when there's no picture.</p>
+      ${check('banner.showName', 'Show my picture and name on the banner')}`
+    case 'page': return `
+      <p class="pe-hint">People open your page by double-clicking your name. Click a part of the preview to edit it.</p>
+      <div class="row">${select('page.layout', 'Layout', {two: 'Two columns, like old MySpace', one: 'One column'})}<button type="button" class="primary" id="peOpenPage">Open my full page</button></div>
+      <div class="section-label">Sections</div>
+      <div class="pe-add"><span class="muted small">Add:</span>${Object.entries(SECTION_TYPES).map(([k, v]) => `<button type="button" data-sec-add="${k}" ${draftPage.sections.length >= LIMITS.sections ? 'disabled' : ''}>+ ${v}</button>`).join('')}</div>
+      <div class="pe-secs">${draftPage.sections.map((sec, i) => sectionEditor(sec, i, draftPage.sections.length, draftPage.layout === 'two', i === openSec)).join('') || '<p class="muted small">No sections yet. Add one above.</p>'}</div>
+      <details class="pe-more" ${pageColorsOpen ? 'open' : ''} data-more="colors"><summary>Page colors and see-through</summary>
+        <div class="pe-grid">
+          ${optColor('page.style.bgColor', 'Page background', 'same as your app background')}
+          ${seeThrough('page.style.bgSee', 'Page background see-through')}
+          ${optColor('page.style.box', 'Section boxes', 'your Panels color')}
+          ${seeThrough('page.style.boxSee', 'Section boxes see-through')}
+          ${optColor('page.style.head', 'Section title bars', 'your Highlight color')}
+          ${seeThrough('page.style.headSee', 'Title bars see-through')}
+          ${optColor('page.style.headText', 'Title bar text', 'picked to be readable')}
+          ${optColor('page.style.text', 'Text', 'your Text color')}
+          ${optColor('page.style.link', 'Links and labels', 'a lighter Highlight')}
+          ${optColor('page.style.name', 'Your name', 'a lighter Highlight')}
+        </div>
+        ${check('page.style.borders', 'Lines around sections')}
+        <p class="pe-hint">These also color your card. See-through only works on your own background color; 0% is solid.</p>
+      </details>`
     case 'advanced': return `
       <p class="muted small">Write CSS here for anything the other tabs don't cover. It's applied to the app window in your spaces, for everyone. Pictures must be pasted in as data: links, and nothing is loaded from the internet. The toolbar and Settings always stay usable.</p>
       <textarea data-path="css" spellcheck="false" maxlength="${LIMITS.css}" placeholder="/* for example */&#10;.line .text { letter-spacing: 1px; }"></textarea>
@@ -218,6 +247,9 @@ export function openEditor(opts) {
   const dlg = $('profileDialog')
   let draft = normalizeProfile(structuredClone(opts.profile))
   let tab = 'look'
+  openSec = draft.page.sections.length === 1 ? 0 : -1
+  prevLook = null
+  pageColorsOpen = false
   let saved = false
 
   dlg.innerHTML = `<form method="dialog" class="modal-body">
@@ -240,9 +272,9 @@ export function openEditor(opts) {
     const sample = `<div class="pv"><div class="log" style="color:${L.text};font-family:${FONTS[L.font].stack.replace(/"/g, "'")}">
       <div class="line"><span class="ts">[9:41]</span> <b class="who" style="${nameStyle(draft.chat)}">&lt;${esc(opts.name)}&gt;</b> <span class="text" style="${chatStyle(draft.chat)}">gg, that was a good round</span></div>
       <div class="line"><span class="ts">[9:42]</span> <b class="who" style="color:${L.other}">&lt;Friend&gt;</b> <span class="text">rematch?</span></div></div></div>`
-    $('pePreview').innerHTML = cardHtml(draft, opts.name, esc, localAsset) + (tab === 'about' ? '' : sample)
-    if (tab === 'about') {
-      $('pePreview').insertAdjacentHTML('beforeend', `<div class="section-label">Your page</div><div class="pe-pp-wrap"><div class="pe-pp">${pageHtml(draft, opts.name, {url: localAsset, mode: 'preview', id: 'pp-preview'})}</div></div>`)
+    $('pePreview').innerHTML = tab === 'page' ? '' : cardHtml(draft, opts.name, esc, localAsset) + (tab === 'card' ? '' : sample)
+    if (tab === 'page') {
+      $('pePreview').insertAdjacentHTML('beforeend', `<div class="pe-pp-wrap" title="Click a section to edit it"><div class="pe-pp">${pageHtml(draft, opts.name, {url: localAsset, mode: 'preview', id: 'pp-preview'})}</div></div>`)
       pageStyleEl().textContent = pageStyle(draft, localAsset, '#pp-preview').css
     } else pageStyleEl().textContent = ''
     if (tab === 'advanced') {
@@ -256,6 +288,18 @@ export function openEditor(opts) {
     opts.onPreview(draft)
   }
 
+  // The color a "follows your look" color shows until you pick your own.
+  const followColor = path => {
+    const L = draft.look
+    const C = pageColors(draft)
+    const solid = c => c.startsWith('#') ? c : L.text
+    return {
+      'chat.color': L.text, 'chat.nameColor': L.accent, 'banner.color': L.head, 'banner.color2': L.accent,
+      'page.style.bgColor': L.bg, 'page.style.box': L.panel, 'page.style.head': L.accent, 'page.style.headText': solid(C.headText),
+      'page.style.text': L.text, 'page.style.link': solid(C.link), 'page.style.name': solid(C.name)
+    }[path] || L.text
+  }
+
   const fill = () => {
     const page = $('pePage')
     draftPage = draft.page
@@ -264,10 +308,11 @@ export function openEditor(opts) {
     page.querySelectorAll('[data-path]').forEach(el => {
       const v = getPath(draft, el.dataset.path)
       if (el.type === 'checkbox') el.checked = !!v
-      else if (el.type === 'color') el.value = v || ({'chat.nameColor': draft.look.accent, 'banner.color': draft.look.head, 'banner.color2': draft.look.accent}[el.dataset.path] || draft.look.text)
+      else if (el.type === 'color') el.value = v || followColor(el.dataset.path)
+      else if (el.hasAttribute('data-invert')) el.value = 100 - v
       else el.value = v ?? ''
       const out = page.querySelector(`[data-out="${el.dataset.path}"]`)
-      if (out) out.textContent = `${v}${el.dataset.unit || ''}`
+      if (out) out.textContent = `${el.hasAttribute('data-invert') ? 100 - v : v}${el.dataset.unit || ''}`
     })
     page.querySelectorAll('[data-hex]').forEach(el => { el.value = getPath(draft, el.dataset.hex) })
     page.querySelectorAll('[data-opt]').forEach(el => { el.checked = !!getPath(draft, el.dataset.opt) })
@@ -291,17 +336,18 @@ export function openEditor(opts) {
     const el = e.target
     if (el.dataset.path) {
       const path = el.dataset.path
+      const invert = el.hasAttribute('data-invert')
       let v = el.type === 'checkbox' ? el.checked : el.type === 'range' ? Number(el.value) : el.value
+      if (invert) v = 100 - v
       if (path.startsWith('look.')) draft.look.preset = ''
       setPath(draft, path, v)
-      if (el.type === 'color' && (path === 'chat.color' || path === 'chat.nameColor')) {
-        const opt = page.querySelector(`[data-opt="${path}"]`)
-        if (opt) opt.checked = true
-      }
+      // Picking a color for something that follows your look means you want your own
+      const opt = el.type === 'color' && page.querySelector(`[data-opt="${path}"]`)
+      if (opt) opt.checked = true
       const hex = page.querySelector(`[data-hex="${path}"]`)
       if (hex) hex.value = v
       const out = page.querySelector(`[data-out="${path}"]`)
-      if (out) out.textContent = `${v}${el.dataset.unit || ''}`
+      if (out) out.textContent = `${invert ? 100 - v : v}${el.dataset.unit || ''}`
       if (path === 'look.accent' && tab === 'cursor') return fill()
       if (path === 'page.layout') return fill()
       preview()
@@ -312,6 +358,11 @@ export function openEditor(opts) {
       const sec = draft.page.sections[Number(el.dataset.s)]
       if (!sec) return
       setPath(sec, el.dataset.k, el.type === 'checkbox' ? el.checked : el.value)
+      if (el.dataset.k === 'title') {
+        const name = page.querySelector(`.pe-sec[data-sec="${el.dataset.s}"] .pe-sec-name`)
+        if (name) name.textContent = el.value || 'No title'
+      }
+      if (el.dataset.k === 'side') return fill()
       if (el.dataset.k === 'url' && (sec.type === 'video' || sec.type === 'song')) {
         const note = page.querySelector(`[data-embed-note="${el.dataset.s}"]`)
         const e = embedFor(cleanLink(el.value))
@@ -437,13 +488,39 @@ export function openEditor(opts) {
     // Keeps the text selected while a toolbar button is pressed.
     if (e.target.closest('.rt-bar button')) e.preventDefault()
   })
+  // Click a section in the page preview to edit it
+  $('pePreview').addEventListener('click', e => {
+    const sec = e.target.closest('#pp-preview .pp-section')
+    const m = sec && sec.className.match(/\bpp-s(\d+)\b/)
+    if (!m) return
+    openSec = Number(m[1]) - 1
+    fill()
+    page.querySelector('.pe-sec.open')?.scrollIntoView({block: 'start', behavior: 'smooth'})
+  })
+  page.addEventListener('toggle', e => {
+    if (e.target.dataset?.more === 'colors') pageColorsOpen = e.target.open
+  }, true)
+
   page.addEventListener('click', e => {
     const b = e.target.closest('button')
     if (!b) return
     if (b.dataset.preset) {
       const keep = {bgImage: draft.look.bgImage, chatImage: draft.look.chatImage, cursorImage: draft.look.cursorImage}
+      if (!prevLook) prevLook = structuredClone(draft.look)
       draft.look = {...presetLook(b.dataset.preset), ...keep}
       return fill()
+    }
+    if (b.id === 'presetUndo') {
+      if (prevLook) draft.look = prevLook
+      prevLook = null
+      return fill()
+    }
+    if (b.dataset.secOpen !== undefined) {
+      const i = Number(b.dataset.secOpen)
+      openSec = openSec === i ? -1 : i
+      fill()
+      page.querySelector(`.pe-sec[data-sec="${i}"]`)?.scrollIntoView({block: 'nearest'})
+      return
     }
     if (b.closest('[data-choices]')) {
       const path = b.closest('[data-choices]').dataset.choices
@@ -465,18 +542,29 @@ export function openEditor(opts) {
     }
     if (b.dataset.secAdd) {
       draft.page.sections.push(newSection(b.dataset.secAdd))
+      openSec = draft.page.sections.length - 1
       fill()
-      page.querySelector('.pe-sec:last-of-type')?.scrollIntoView({block: 'nearest'})
+      page.querySelector('.pe-sec.open')?.scrollIntoView({block: 'nearest'})
       return
     }
     if (b.dataset.secDel !== undefined) {
-      draft.page.sections.splice(Number(b.dataset.secDel), 1)
+      const i = Number(b.dataset.secDel)
+      const sec = draft.page.sections[i]
+      const filled = sec && (sec.html || sec.url || sec.images?.length || sec.items?.some(x => x.url) || sec.rows?.some(x => x.value))
+      if (filled && !confirm(`Remove the "${sec.title || SECTION_TYPES[sec.type]}" section? You can still press Cancel at the bottom to undo all changes.`)) return
+      draft.page.sections.splice(i, 1)
+      if (openSec === i) openSec = -1
+      else if (openSec > i) openSec--
       return fill()
     }
     if (b.dataset.secMove) {
       const [i, d] = b.dataset.secMove.split(':').map(Number)
       const list = draft.page.sections
-      if (list[i + d]) [list[i], list[i + d]] = [list[i + d], list[i]]
+      if (list[i + d]) {
+        [list[i], list[i + d]] = [list[i + d], list[i]]
+        if (openSec === i) openSec = i + d
+        else if (openSec === i + d) openSec = i
+      }
       return fill()
     }
     if (b.dataset.rowAdd) {

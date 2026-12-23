@@ -1,7 +1,7 @@
 // A person's profile page: their banner, then their sections, dressed in their own look
 // and their own page style code. Opened from their name, or from the profile editor.
 import {
-  FONTS, LIMITS, normalizeProfile, lookVars, varsCss, backgroundLayers, bannerBackground, cursorUrl, sanitizeCss
+  FONTS, LIMITS, normalizeProfile, lookVars, varsCss, bannerBackground, cursorUrl, sanitizeCss, pageColors
 } from './profile.js'
 import {embedFor} from './html.js'
 
@@ -12,10 +12,12 @@ const q = s => String(s).replace(/"/g, "'")
 export function pageStyle(raw, url = () => null, scope) {
   const p = normalizeProfile(raw)
   const L = p.look
+  const C = pageColors(p, url)
   const cur = cursorUrl(L, url)
   const css = [
-    `${scope}{${varsCss(lookVars(L))};background:${backgroundLayers(L, url)};color:${L.text};font-family:var(--font);font-size:var(--size)}`,
-    `${scope} .pp-banner{background:${bannerBackground(p.banner, L, url)};height:${p.banner.height}px}`,
+    `${scope}{${varsCss(lookVars(L))};--pp-box:${C.box};--pp-head:${C.head};--pp-head-text:${C.headText};--pp-text:${C.text};--pp-link:${C.link};--pp-name:${C.name};--pp-border:${C.border};background:${C.bg};color:${C.text};font-family:var(--font);font-size:var(--size)}`,
+    `${scope} .pp-banner{height:${p.banner.height}px}`,
+    `${scope} .pp-banner::before{background:${bannerBackground(p.banner, L, url)};opacity:${C.banner}}`,
     cur ? `${scope}, ${scope} a, ${scope} button{cursor:url("${cur.u}") ${cur.hx} ${cur.hy}, auto}` : ''
   ]
   const safe = sanitizeCss(p.page.css, {scope, max: LIMITS.pageCss, self: ['.pp']})

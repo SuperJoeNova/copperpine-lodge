@@ -19,19 +19,24 @@ Click **Profile** (in the toolbar, or on the connect screen) to dress up Lodge, 
 No code needed for most of it:
 
 - **Look:** seven ready-made looks (CopperPine, Midnight, Glitter 2006, Terminal, Paper, Ocean,
-  Arcade), your own colors, font, text size, rounded corners and see-through panels.
+  Arcade) with an Undo, your own colors (each says what it colors), font, text size, rounded
+  corners, and see-through sliders for the panels and the top and bottom bars (0% is solid).
 - **Background:** patterns (dots, stars, hearts, checkerboard and more) or your own picture.
   Small animated GIFs keep moving.
-- **Chat text:** how your messages look to everyone: font, color, size, bold, italic, glow and
-  your name color. Plus the chat area's color or picture.
+- **Chat text:** how your messages look in chat only: font, color, size, bold, italic, glow and
+  your name color. Plus the chat area's color, picture and see-through.
 - **Cursor:** seven cursors drawn in your highlight color, or your own picture, plus a trail
   (sparkles, stars, hearts or bubbles).
-- **About me and page:** a profile picture, a status line, a banner (your own picture or two
-  colors), and a full profile page people open by double-clicking your name. Build the page
-  from sections you can add, move and remove: rich text (bold, colors, sizes, fonts, links and
+- **Card and banner:** a profile picture, a status line, a short intro, and a banner (your own
+  picture or two colors) with its own see-through slider.
+- **My page:** a full profile page people open by double-clicking your name. Build it from
+  sections you can add, move and remove: rich text (bold, colors, sizes, fonts, links and
   effects like scrolling, blinking and rainbow text), a video (YouTube, Vimeo, Twitch,
   Streamable), a profile song (Spotify, SoundCloud, YouTube), pictures, links and a details
-  table. Pick one or two columns.
+  table. Sections fold shut so the list stays short, and clicking a part of the preview opens
+  it. Pick one or two columns. Under **Page colors and see-through** the page can have its own
+  background, section box, title bar, text, link and name colors, each with "Own color" ticked,
+  and see-through sliders for the background, the boxes and the title bars.
 - **Advanced:** your own CSS for anything else, and separate CSS for your profile page. It only changes the app window, pictures
   must be pasted in as `data:` links, nothing is loaded from the internet, and the toolbar
   and Settings always stay usable.

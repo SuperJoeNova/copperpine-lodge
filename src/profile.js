@@ -55,7 +55,7 @@ export const CURSORS = {
 const DEFAULT_LOOK = {
   preset: 'copperpine',
   accent: '#d08a4a', bg: '#021c08', panel: '#062a10', head: '#0d3f1c', text: '#f3ede2', other: '#8fd6a3',
-  font: 'grotesk', size: 14, radius: 3, see: 100,
+  font: 'grotesk', size: 14, radius: 3, see: 100, headSee: 100,
   pattern: 'none', patternColor: '#0d3f1c',
   bgImage: null, bgMode: 'cover', bgDim: 30,
   chatBg: '#062a10', chatSee: 100, chatImage: null,
@@ -65,7 +65,7 @@ const DEFAULT_LOOK = {
 export const PRESETS = {
   copperpine: {label: 'CopperPine'},
   midnight: {label: 'Midnight', accent: '#8b9bff', bg: '#090b14', panel: '#121626', head: '#1b2138', text: '#e6e9f5', other: '#9ad7ff', patternColor: '#1b2138', chatBg: '#0e1220', font: 'system'},
-  glitter: {label: 'Glitter 2006', accent: '#ff4fd8', bg: '#16001f', panel: '#2a0a3b', head: '#4a0e6b', text: '#ffe6fb', other: '#7df9ff', font: 'comic', size: 15, radius: 10, see: 88, pattern: 'stars', patternColor: '#ff9df0', chatBg: '#1f0630', chatSee: 85, cursor: 'star', trail: 'sparkles'},
+  glitter: {label: 'Glitter 2006', accent: '#ff4fd8', bg: '#16001f', panel: '#2a0a3b', head: '#4a0e6b', text: '#ffe6fb', other: '#7df9ff', font: 'comic', size: 15, radius: 10, see: 88, headSee: 94, pattern: 'stars', patternColor: '#ff9df0', chatBg: '#1f0630', chatSee: 85, cursor: 'star', trail: 'sparkles'},
   terminal: {label: 'Terminal', accent: '#33ff66', bg: '#000000', panel: '#030b03', head: '#071a07', text: '#33ff66', other: '#b6ff7a', font: 'terminal', size: 15, radius: 0, pattern: 'grid', patternColor: '#0a2a0a', chatBg: '#000000', cursor: 'cross'},
   paper: {label: 'Paper', accent: '#a0522d', bg: '#e9e1cf', panel: '#fbf7ee', head: '#e0d3b6', text: '#2b2418', other: '#2f6f4f', font: 'serif', size: 15, radius: 2, pattern: 'dots', patternColor: '#d6cbb2', chatBg: '#fffdf8'},
   ocean: {label: 'Ocean', accent: '#3ec6e0', bg: '#021a30', panel: '#06304f', head: '#0a4168', text: '#e3f4ff', other: '#ffd27a', font: 'rounded', radius: 8, pattern: 'waves', patternColor: '#0a4168', chatBg: '#052842', trail: 'bubbles'},
@@ -101,7 +101,8 @@ export function normalizeLook(raw) {
     accent: color(r.accent, d.accent), bg: color(r.bg, d.bg), panel: color(r.panel, d.panel),
     head: color(r.head, d.head), text: color(r.text, d.text), other: color(r.other, d.other),
     font: pick(r.font, FONTS, d.font), size: num(r.size, 11, 20, d.size), radius: num(r.radius, 0, 18, d.radius),
-    see: num(r.see, 30, 100, d.see),
+    see: num(r.see, 0, 100, d.see),
+    headSee: num(r.headSee, 0, 100, Math.min(100, num(r.see, 0, 100, d.see) + 8)),
     pattern: pick(r.pattern, PATTERNS, d.pattern), patternColor: color(r.patternColor, d.patternColor),
     bgImage: assetRef(r.bgImage), bgMode: r.bgMode === 'tile' ? 'tile' : 'cover', bgDim: num(r.bgDim, 0, 90, d.bgDim),
     chatBg: color(r.chatBg, d.chatBg), chatSee: num(r.chatSee, 0, 100, d.chatSee), chatImage: assetRef(r.chatImage),
@@ -119,14 +120,14 @@ export function normalizeChat(raw) {
 }
 
 // The strip across the top of your card and your page.
-export const DEFAULT_BANNER = {image: null, color: '', color2: '', height: 150, pos: 'center', mode: 'cover', showName: true}
+export const DEFAULT_BANNER = {image: null, color: '', color2: '', height: 150, pos: 'center', mode: 'cover', showName: true, see: 0}
 export function normalizeBanner(raw) {
   const r = raw && typeof raw === 'object' ? raw : {}
   const d = DEFAULT_BANNER
   return {
     image: assetRef(r.image), color: color(r.color, ''), color2: color(r.color2, ''),
     height: num(r.height, 60, 320, d.height), pos: pick(r.pos, {top: 1, center: 1, bottom: 1}, d.pos),
-    mode: r.mode === 'tile' ? 'tile' : 'cover', showName: r.showName !== false
+    mode: r.mode === 'tile' ? 'tile' : 'cover', showName: r.showName !== false, see: num(r.see, 0, 100, d.see)
   }
 }
 
@@ -153,7 +154,40 @@ export function normalizePage(raw) {
   return {
     layout: r.layout === 'one' ? 'one' : 'two',
     sections: (Array.isArray(r.sections) ? r.sections : []).slice(0, LIMITS.sections).map(normalizeSection).filter(Boolean),
-    css: text(r.css, LIMITS.pageCss)
+    css: text(r.css, LIMITS.pageCss),
+    style: normalizePageStyle(r.style)
+  }
+}
+
+// Colors of your card and page. An empty color means "use the one from your look".
+// The *See values are how see-through a part is: 0 is solid, 100 is invisible.
+export function normalizePageStyle(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {}
+  return {
+    bgColor: color(r.bgColor, ''), bgSee: num(r.bgSee, 0, 100, 0),
+    box: color(r.box, ''), boxSee: num(r.boxSee, 0, 100, 0),
+    head: color(r.head, ''), headSee: num(r.headSee, 0, 100, 0), headText: color(r.headText, ''),
+    text: color(r.text, ''), link: color(r.link, ''), name: color(r.name, ''),
+    borders: r.borders !== false
+  }
+}
+
+// The colors a card and page end up with, after "use my look" is filled in.
+export function pageColors(raw, url = () => null) {
+  const p = normalizeProfile(raw)
+  const L = p.look
+  const S = p.page.style
+  const light = c => mix(c, lum(c) > 0.5 ? '#000000' : '#ffffff', 0.22)
+  const head = S.head || L.accent
+  const text = S.text || L.text
+  return {
+    box: alpha(S.box || L.panel, 1 - S.boxSee / 100),
+    head: alpha(head, 1 - S.headSee / 100),
+    headText: S.headText || readableOn(head),
+    text, link: S.link || light(L.accent), name: S.name || light(L.accent),
+    border: S.borders ? alpha(text, 0.24) : 'transparent',
+    bg: S.bgColor ? alpha(S.bgColor, 1 - S.bgSee / 100) : backgroundLayers(L, url),
+    banner: 1 - p.banner.see / 100
   }
 }
 export const newSection = type => normalizeSection({
@@ -351,7 +385,7 @@ export function lookVars(look) {
   const size = Math.round(L.size * (font.scale || 1) * 10) / 10
   const vars = {
     '--bg': L.bg, '--panel': alpha(L.panel, see), '--panel-solid': L.panel, '--panel-2': alpha(mix(L.panel, L.text, 0.08), Math.min(1, see + 0.1)),
-    '--head': alpha(L.head, Math.min(1, see + 0.08)), '--line': alpha(L.text, 0.14), '--line-2': alpha(L.text, 0.24),
+    '--head': alpha(L.head, L.headSee / 100), '--line': alpha(L.text, 0.14), '--line-2': alpha(L.text, 0.24),
     '--cream': L.text, '--dim': alpha(L.text, 0.6), '--copper': L.accent, '--copper-light': mix(L.accent, lum(L.accent) > 0.5 ? '#000000' : '#ffffff', 0.22),
     '--on-accent': readableOn(L.accent), '--hover': alpha(L.text, 0.06), '--sel': alpha(L.accent, 0.22), '--sel-line': alpha(L.accent, 0.5),
     '--who': L.other, '--font': font.stack, '--radius': `${L.radius}px`, '--size': `${size}px`
@@ -542,12 +576,13 @@ export function bannerBackground(raw, look, url = () => null) {
 export function cardHtml(raw, name, esc, url = () => null) {
   const p = normalizeProfile(raw)
   const L = p.look
-  const nameColor = p.chat.nameColor || L.accent
+  const C = pageColors(p, url)
+  const nameColor = C.name
   const face = p.avatar
     ? `<img class="avatar" src="${p.avatar}" alt="" style="border-color:${L.accent}">`
     : `<span class="avatar" style="border-color:${L.accent};color:${L.accent};background:${L.panel}">${esc((String(name || '?').trim()[0] || '?').toUpperCase())}</span>`
-  return `<div class="card" style="background:${L.panel};color:${L.text};border-color:${alpha(L.accent, 0.6)};font-family:${FONTS[L.font].stack.replace(/"/g, "'")}">
-    <div class="card-banner" style="background:${bannerBackground(p.banner, L, url).replace(/"/g, "'")}"></div>
+  return `<div class="card" style="background:${C.box};color:${C.text};border-color:${alpha(L.accent, 0.6)};font-family:${FONTS[L.font].stack.replace(/"/g, "'")}">
+    <div class="card-banner" style="background:${bannerBackground(p.banner, L, url).replace(/"/g, "'")};opacity:${C.banner}"></div>
     <div class="card-top">${face}<div><div class="card-name" style="color:${nameColor}">${esc(name)}</div>${p.status ? `<div class="card-status">${esc(p.status)}</div>` : ''}</div></div>
     ${p.about ? `<div class="card-about">${esc(p.about)}</div>` : ''}
   </div>`
