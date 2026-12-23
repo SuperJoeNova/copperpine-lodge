@@ -31,8 +31,11 @@ const server = onceOnly ? null : http.createServer(async (req, res) => {
     if (!file.startsWith(dist)) { res.writeHead(403).end(); return }
     const s = await stat(file).catch(() => null)
     if (!s?.isFile()) { res.writeHead(404).end('Not found'); return }
+    // Only built files with a fingerprint in their name may be kept for good. Everything
+    // else (pages, the icon, fonts) is checked again so updates show up.
+    const hashed = path.startsWith('/assets/')
     const html = file.endsWith('.html') || file.endsWith('version.json')
-    res.writeHead(200, {'Content-Type': types[extname(file)] || 'application/octet-stream', 'Cache-Control': html ? 'no-store' : 'max-age=31536000, immutable'})
+    res.writeHead(200, {'Content-Type': types[extname(file)] || 'application/octet-stream', 'Cache-Control': html ? 'no-store' : hashed ? 'max-age=31536000, immutable' : 'no-cache'})
     res.end(await readFile(file))
   } catch (e) {
     res.writeHead(500).end(String(e))

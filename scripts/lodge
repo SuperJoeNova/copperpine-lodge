@@ -24,7 +24,10 @@ esac
 
 # Keep the app menu icon matching the newest version (only the one the installer made).
 ICON="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps/copperpine-lodge.svg"
-if [ -f "$ICON" ] && ! cmp -s "$APP_DIR/public/icon.svg" "$ICON"; then cp "$APP_DIR/public/icon.svg" "$ICON" || true; fi
+if [ -f "$ICON" ] && ! cmp -s "$APP_DIR/public/icon.svg" "$ICON"; then
+  cp "$APP_DIR/public/icon.svg" "$ICON" || true
+  touch "$(dirname "$(dirname "$(dirname "$ICON")")")" 2>/dev/null || true  # tells the desktop its icons changed
+fi
 
 if ! running; then
   [ -f "$APP_DIR/dist/index.html" ] || node "$APP_DIR/scripts/serve.mjs" --update-once
