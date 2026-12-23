@@ -22,6 +22,10 @@ case "${1:-open}" in
     exit 0 ;;
 esac
 
+# Keep the app menu icon matching the newest version (only the one the installer made).
+ICON="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps/copperpine-lodge.svg"
+if [ -f "$ICON" ] && ! cmp -s "$APP_DIR/public/icon.svg" "$ICON"; then cp "$APP_DIR/public/icon.svg" "$ICON" || true; fi
+
 if ! running; then
   [ -f "$APP_DIR/dist/index.html" ] || node "$APP_DIR/scripts/serve.mjs" --update-once
   setsid nohup node "$APP_DIR/scripts/serve.mjs" >>"$STATE/runner.log" 2>&1 < /dev/null &
