@@ -31,6 +31,24 @@ npx vite build --logLevel warn
 mkdir -p "$BIN" "$MENU" "$ICONS"
 ln -sf "$APP_DIR/scripts/lodge" "$BIN/lodge"
 cp "$APP_DIR/public/icon.svg" "$ICONS/copperpine-lodge.svg"
+# Tell the desktop its icons changed. A saved icon list from before Lodge hides the new icon.
+THEME="$(dirname "$(dirname "$ICONS")")"
+touch "$THEME" 2>/dev/null || true
+if [ -f "$THEME/icon-theme.cache" ] && command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  gtk-update-icon-cache -q -f -t "$THEME" >/dev/null 2>&1 || true
+fi
+
+# The name Lodge's window goes by, so the taskbar can match it to the icon. On Wayland,
+# Brave ignores --class and names the window after the address. Same browser order as scripts/lodge.
+WM_CLASS=CopperPineLodge
+if [ "${XDG_SESSION_TYPE:-}" = wayland ]; then
+  for b in google-chrome-stable google-chrome chromium brave brave-browser; do
+    if command -v "$b" >/dev/null 2>&1; then
+      case "$b" in brave*) WM_CLASS=brave-127.0.0.1__-Default ;; esac
+      break
+    fi
+  done
+fi
 cat > "$MENU/copperpine-lodge.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
@@ -40,7 +58,7 @@ Exec=$BIN/lodge
 Icon=copperpine-lodge
 Terminal=false
 Categories=Network;Chat;AudioVideo;
-StartupWMClass=CopperPineLodge
+StartupWMClass=$WM_CLASS
 DESKTOP
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$MENU" >/dev/null 2>&1 || true
 
