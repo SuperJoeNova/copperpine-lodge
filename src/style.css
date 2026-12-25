@@ -115,10 +115,40 @@ svg { width: 18px; height: 18px; flex-shrink: 0; }
 .info p { margin: 0; }
 .vol-row { display: flex; align-items: center; gap: 8px; }
 .vol-row input { flex: 1; }
-.video-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 4px; padding: 4px; border-bottom: 1px solid var(--line); background: #000; }
+/* video area: an even grid of cameras, or one big picture with a strip below when screens are shared */
+.video-grid { display: flex; flex-direction: column; gap: 4px; padding: 4px; border-bottom: 1px solid var(--line); background: #000; min-height: 0; }
+.vg-bar { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); padding: 0 2px; }
+.vg-bar button { padding: 1px 8px; font-size: 12px; }
+.vg-stage { display: grid; gap: 4px; min-height: 0; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.vg-strip { display: flex; gap: 4px; overflow-x: auto; flex: 0 0 auto; height: 92px; }
+.vg-strip .tile { height: 100%; flex: 0 0 auto; cursor: pointer; }
+.vg-strip .tile:hover { outline: 1px solid var(--copper); outline-offset: -1px; }
 .tile { position: relative; background: #000; overflow: hidden; aspect-ratio: 16/9; }
-.tile video { width: 100%; height: 100%; object-fit: contain; }
-.tile .tag { position: absolute; left: 6px; bottom: 6px; background: rgba(2,28,8,.85); border-radius: 2px; padding: 1px 6px; font-size: 12px; }
+.tile video { width: 100%; height: 100%; object-fit: contain; display: block; }
+.tile:not(.screen) video { object-fit: cover; }
+.tile.screen { background: #06140a; }
+.video-grid.focus .vg-stage .tile video, .video-grid.single .vg-stage .tile video { object-fit: contain; }
+.tile.mirror video, video.mirror { transform: scaleX(-1); }
+.tile.speaking { outline: 2px solid var(--copper-light); outline-offset: -2px; }
+.tile .tag { position: absolute; left: 6px; bottom: 6px; display: flex; align-items: center; gap: 4px; background: rgba(2,28,8,.85); border-radius: 2px; padding: 1px 6px; font-size: 12px; max-width: calc(100% - 12px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile .tag svg { width: 12px; height: 12px; flex: none; color: var(--copper); }
+.cam-preview { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.cam-preview video { width: 100%; max-height: 220px; background: #000; border-radius: var(--radius); object-fit: contain; }
+@media (min-width: 721px) {
+  /* When pictures are on, the video side gets the room. */
+  .app.has-video { grid-template-columns: minmax(230px, .6fr) minmax(0, 2fr); grid-template-rows: auto minmax(0, 1fr) minmax(140px, 25%) auto; }
+  .app.has-video .info-pane { overflow: hidden; }
+  .app.has-video .video-grid { flex: 1 1 auto; }
+  .app.has-video .info { flex: 0 1 auto; max-height: 26%; overflow-y: auto; }
+  .video-grid .vg-stage { flex: 1 1 auto; }
+  .video-grid.focus .vg-stage, .video-grid.single .vg-stage { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr); place-items: center; }
+  .video-grid.focus .vg-stage .tile, .video-grid.single .vg-stage .tile { height: 100%; max-width: 100%; aspect-ratio: 16/9; }
+  .video-grid.grid .vg-stage { grid-auto-rows: minmax(0, 1fr); align-content: stretch; }
+  .video-grid.grid .vg-stage .tile { aspect-ratio: auto; height: 100%; min-height: 90px; }
+  .video-grid.grid.n2 .vg-stage, .video-grid.grid.n3 .vg-stage, .video-grid.grid.n4 .vg-stage { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .video-grid.grid.n5 .vg-stage, .video-grid.grid.n6 .vg-stage, .video-grid.grid.n7 .vg-stage,
+  .video-grid.grid.n8 .vg-stage, .video-grid.grid.n9 .vg-stage { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 
 /* chat */
 .tabs { display: flex; gap: 2px; padding: 4px 4px 0; border-bottom: 1px solid var(--line-2); background: var(--head); }

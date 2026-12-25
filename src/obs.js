@@ -1,7 +1,7 @@
 // Lodge for OBS. One page, three kinds of source:
 //   show=overlay  names that light up when people talk (no sound)
 //   show=room     everyone's voice in the room except yours, as one audio source
-//   show=person   one person's voice, plus their camera or screen when they share it
+//   show=person   one person's voice, plus their screen (with its sound) when they share it, else their camera
 import {openRoom, cleanCode} from './room.js'
 
 const hash = new URLSearchParams(location.hash.slice(1))
@@ -64,7 +64,8 @@ async function main() {
     if (metadata?.kind === 'video') {
       if (show !== 'person') return
       $('feed').srcObject = stream
-      $('feed').muted = true // sound comes from the voice stream
+      // Their voice comes from the voice stream. A shared screen can carry its own sound, which plays here.
+      $('feed').muted = !(metadata.type === 'screen' && stream.getAudioTracks().length)
       $('feed').hidden = false
       play($('feed'))
       return

@@ -8,7 +8,10 @@ One space with a channel tree: rooms, and who's in each, with a chat log under i
 - **Chat:** a tab for the whole space and one for your room. People who join late get
   the earlier messages, and each computer keeps its own copy.
 - **On a phone:** tap a room to join, and hold the Talk button in push-to-talk mode.
-- **Camera and screen share** inside a voice room.
+- **Camera and screen share** inside a voice room, both at once if you like. Screen shares carry sound
+  when you switch on **Share audio** in the picker (a browser tab's sound everywhere, the whole
+  computer's sound on Windows). **Settings → Camera** has background blur, brightness, picture size
+  and which camera to use, with a preview. Blur runs on your own computer.
 - **No accounts and no server:** everyone connects straight to each other. Free public
   relays only introduce people; voice, video and chat never pass through them.
   Add `?relay=wss://your-host` to a link to use your own relay (`npm run relay` starts one).
@@ -63,7 +66,7 @@ Click **OBS** in the toolbar, then paste a link into OBS as a **Browser** source
 
 - **Who's talking overlay:** names light up copper when someone talks. No sound.
 - **Everyone's voice in one source:** everyone in the room except you.
-- **One person, clean:** one person's voice, plus their camera or screen when they share it.
+- **One person, clean:** one person's voice, plus their screen (with its sound) when they share one, or else their camera.
 
 Tick **Control audio via OBS** for the ones with sound. Your own mic stays on your normal
 OBS mic source, so it's never doubled.

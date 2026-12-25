@@ -107,6 +107,24 @@
           <div class="meter"><div id="meterFill"></div><div id="meterMark"></div></div>
         </label>
         <label class="check"><input type="checkbox" id="noiseFilter" checked> Noise filter and echo cancel (turn off for a good studio mic)</label>
+        <fieldset id="camSection" class="cam-section">
+          <legend>Camera</legend>
+          <div class="cam-preview"><video id="camPreview" autoplay playsinline muted hidden></video><button type="button" id="camTry">Try my camera</button><span id="camLive" class="muted small" hidden>Changes show for everyone right away. Only your own view is mirrored.</span></div>
+          <label>Camera <select id="camSelect"></select></label>
+          <label>Picture size <select id="camQuality">
+            <option value="480">Small (480p, easiest on slow internet)</option>
+            <option value="720">Normal (720p)</option>
+            <option value="1080">Sharp (1080p)</option>
+          </select></label>
+          <label>Background <select id="camBg">
+            <option value="off">As is</option>
+            <option value="light">Light blur</option>
+            <option value="strong">Strong blur</option>
+          </select></label>
+          <label>Brightness <span class="vol-row"><input type="range" id="camBright" min="50" max="160" step="5"><span class="muted small" id="camBrightVal">100%</span></span></label>
+          <label class="check"><input type="checkbox" id="camMirror" checked> Mirror my own view (others always see you the right way round)</label>
+          <p class="muted small">Blur finds you in the picture right on this computer. Nothing is sent anywhere to do it.</p>
+        </fieldset>
         <label class="check"><input type="checkbox" id="joinSounds" checked> Sounds when people join or leave your room</label>
         <label class="check"><input type="checkbox" id="ownerStyle" checked> Show each space in its owner's style (Ctrl+Shift+L switches it for now)</label>
         <label class="check"><input type="checkbox" id="embedsOn" checked> Show videos and songs on profile pages (they load from YouTube, Spotify and other sites)</label>
@@ -132,7 +150,7 @@
         <p class="muted small">Everyone in the room except you, as one audio source.</p>
         <div class="copy-row"><input id="obsRoomAudio" readonly><button type="button" data-copy="obsRoomAudio">Copy</button></div>
         <div class="section-label">One person, clean</div>
-        <p class="muted small">Their voice on its own, plus their camera or screen when they share it. 1920 × 1080.</p>
+        <p class="muted small">Their voice on its own, plus their screen (with its sound) when they share one, or else their camera. 1920 × 1080.</p>
         <div id="obsPeople" class="obs-people"></div>
       </div>
       <div class="modal-foot"><button class="primary" value="ok">OK</button></div>

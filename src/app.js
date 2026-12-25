@@ -2,6 +2,7 @@ import {openRoom, newRoomCode, cleanCode, appUrl} from './room.js'
 import {loadProfile, saveProfile, normalizeProfile, normalizeChat, applyLook, localAsset, acceptAsset, chatStyle, nameStyle, cardHtml,
   pageRefFor, acceptPage, cachedPage, pageIsEmpty} from './profile.js'
 import {openEditor} from './editor.js'
+import {openCamera} from './camera.js'
 import {showPage, pageShownFor, refreshPagePictures, setupPageDialog} from './page.js'
 
 const $ = id => document.getElementById(id)
@@ -12,8 +13,11 @@ const HISTORY_CAP = 300
 
 const settings = Object.assign({
   name: '', mic: '', speaker: '', mode: 'vad', pttKey: 'Backquote', threshold: 0.02,
-  noise: true, sounds: true, volumes: {}, recent: [], ownerStyle: true, owned: [], embeds: true, autoplay: true
+  noise: true, sounds: true, volumes: {}, recent: [], ownerStyle: true, owned: [], embeds: true, autoplay: true,
+  shareVolumes: {}, videoView: 'focus'
 }, JSON.parse(localStorage.getItem('lodge.settings') || '{}'))
+// Camera look: which camera, picture size, background blur, brightness, and whether your own preview is mirrored.
+settings.cam = {device: '', quality: '720', bg: 'off', bright: 100, mirror: true, ...settings.cam}
 const saveSettings = () => localStorage.setItem('lodge.settings', JSON.stringify(settings))
 
 // ---------- icons ----------
@@ -174,10 +178,11 @@ const voice = {
   channel: null,
   mic: null, // raw mic stream from the device
   send: null, // what peers get: the mic track, gated by mute / PTT / voice activity
-  video: null, // camera or screen stream, when on
-  videoKind: null,
+  cam: null, // your camera (from camera.js), when on
+  screen: null, // the screen you share, when on (with its sound, if you ticked Share audio)
   sentVoice: new Set(),
-  sentVideo: new Set(),
+  sentCam: new Set(),
+  sentScreen: new Set(),
   analyser: null,
   level: 0,
   gateOpen: false,
@@ -187,7 +192,8 @@ const voice = {
   lastLoud: 0
 }
 const remoteAudio = new Map() // userId -> <audio>
-const remoteVideo = new Map() // userId -> {stream}
+const remoteVideo = new Map() // `${userId}|cam` or `${userId}|screen` -> {userId, type, stream, since}
+const shareAudio = new Map() // userId -> <audio> playing the sound of their screen share
 
 // ---------- helpers ----------
 
@@ -325,14 +331,16 @@ async function enterSpace(rawCode, {own = false} = {}) {
     }
     if (value?.role === 'member') askHistory(c.userId)
     if (!value || value.voice !== voice.channel) dropRemote(c.userId)
-    if (value && !value.cam && !value.screen) dropVideo(c.userId)
+    if (value && !value.cam) dropVideo(c.userId, 'cam')
+    if (value && !value.screen) dropVideo(c.userId, 'screen')
     syncSends()
     render()
   }, {replay: true})
 
   room.onUserLeave(({userId}) => {
     voice.sentVoice.delete(userId)
-    voice.sentVideo.delete(userId)
+    voice.sentCam.delete(userId)
+    voice.sentScreen.delete(userId)
     dropRemote(userId)
     if (selected === `person:${userId}`) selected = 'space'
     render()
@@ -341,7 +349,7 @@ async function enterSpace(rawCode, {own = false} = {}) {
   layout.onChange(() => render(), {replay: true})
 
   room.onPeerStream((stream, {userId, metadata}) => {
-    if (metadata?.kind === 'video') return showVideo(userId, stream)
+    if (metadata?.kind === 'video') return showVideo(userId, stream, metadata.type === 'screen' ? 'screen' : 'cam')
     attachAudio(userId, stream)
   }, {replay: true})
 
@@ -546,8 +554,9 @@ function renderInfo() {
     html = `${cardHtml(profileOf(id), m.name, esc, pictureFrom(id))}
       <div class="row"><button type="button" class="primary" id="infoOpenPage">${id === me ? 'Open your page' : 'Open their page'}</button>${id === me ? '<button type="button" id="infoEditProfile">Edit your profile</button>' : ''}</div>
       <dl><dt>Room</dt><dd>${esc(m.voice || 'None')}</dd><dt>Status</dt><dd>${status}</dd>
-      ${m.cam || m.screen ? `<dt>Sharing</dt><dd>${m.cam ? 'Camera' : 'Screen'}</dd>` : ''}</dl>
+      ${m.cam || m.screen ? `<dt>Sharing</dt><dd>${[m.cam && 'Camera', m.screen && 'Screen'].filter(Boolean).join(' and ')}</dd>` : ''}</dl>
       ${id !== me ? `<label>Volume for ${esc(m.name)} <span class="vol-row"><input type="range" class="vol" min="0" max="100" value="${vol}" data-vol="${esc(id)}"><span class="muted small" id="volVal">${vol}%</span></span></label>` : ''}
+      ${id !== me && m.screen ? `<label>Sound from ${esc(m.name)}'s screen <span class="vol-row"><input type="range" class="vol" min="0" max="100" value="${Math.round((settings.shareVolumes[id] ?? 1) * 100)}" data-share-vol="${esc(id)}"><span class="muted small" id="shareVolVal">${Math.round((settings.shareVolumes[id] ?? 1) * 100)}%</span></span></label>` : ''}
       ${id !== me && m.voice ? '<div class="row"><button type="button" id="infoObs">Copy OBS link for this person</button></div>' : ''}`
   } else {
     html = `<div class="info-head">${I.server}<b>${esc(code)}</b></div>
@@ -568,6 +577,14 @@ function renderInfo() {
     const id = selected.slice(7)
     copy(obsLink({voice: all[id].voice, show: 'person', person: id, owner: me}), e.target, 'Copy OBS link for this person')
   }
+  box.querySelectorAll('[data-share-vol]').forEach(s => {
+    s.oninput = () => {
+      settings.shareVolumes[s.dataset.shareVol] = Number(s.value) / 100
+      $('shareVolVal').textContent = `${s.value}%`
+      saveSettings()
+      applyVolumes()
+    }
+  })
   box.querySelectorAll('[data-vol]').forEach(s => {
     s.oninput = () => {
       settings.volumes[s.dataset.vol] = Number(s.value) / 100
@@ -593,8 +610,8 @@ function renderToolbar() {
   $('muteBtn').classList.toggle('on', voice.muted)
   $('deafBtn').classList.toggle('on', voice.deaf)
   $('pttBtn').hidden = settings.mode !== 'ptt'
-  $('camBtn').classList.toggle('on', voice.videoKind === 'cam')
-  $('screenBtn').classList.toggle('on', voice.videoKind === 'screen')
+  $('camBtn').classList.toggle('on', !!voice.cam)
+  $('screenBtn').classList.toggle('on', !!voice.screen)
   for (const id of ['camBtn', 'screenBtn', 'leaveVoiceBtn']) $(id).disabled = !voice.channel
   $('statusText').textContent = `Connected to ${code}${voice.channel ? ` · in ${voice.channel}` : ' · not in a room'}`
   $('statusLed').className = `led ${voice.channel ? 'on' : ''}`
@@ -697,10 +714,12 @@ async function joinVoice(vc) {
 }
 
 function leaveVoiceSends() {
-  for (const id of voice.sentVoice) room.removeStream(voice.send, {target: id})
-  for (const id of voice.sentVideo) if (voice.video) room.removeStream(voice.video, {target: id})
+  for (const id of voice.sentVoice) { try { room.removeStream(voice.send, {target: id}) } catch {} }
+  for (const id of voice.sentCam) { try { if (voice.cam) room.removeStream(voice.cam.stream, {target: id}) } catch {} }
+  for (const id of voice.sentScreen) { try { if (voice.screen) room.removeStream(voice.screen, {target: id}) } catch {} }
   voice.sentVoice.clear()
-  voice.sentVideo.clear()
+  voice.sentCam.clear()
+  voice.sentScreen.clear()
   for (const id of [...remoteAudio.keys()]) dropRemote(id)
 }
 
@@ -708,7 +727,8 @@ async function leaveVoice() {
   if (!voice.channel) return
   const was = voice.channel
   leaveVoiceSends()
-  stopVideo()
+  stopCam()
+  stopScreen()
   voice.channel = null
   await member.set(prev => ({...prev, voice: null, speaking: false, cam: false, screen: false}))
   logEvent(`You left ${was}`)
@@ -733,23 +753,37 @@ function syncSends() {
       voice.sentVoice.add(id)
       room.addStream(voice.send, {target: id, metadata: {kind: 'voice'}}).catch(() => voice.sentVoice.delete(id))
     }
-    if (voice.video && !voice.sentVideo.has(id)) {
-      const m = member.get(id)
-      if (m?.role === 'obs' && m.want === 'room') continue // the room audio source takes sound only
-      voice.sentVideo.add(id)
-      room.addStream(voice.video, {target: id, metadata: {kind: 'video', type: voice.videoKind}}).catch(() => voice.sentVideo.delete(id))
+  }
+  // Video: people in the room get your camera and your screen. An OBS "one person" source
+  // gets one picture: your screen when you share it, otherwise your camera.
+  const kinds = [['cam', voice.cam?.stream, voice.sentCam], ['screen', voice.screen, voice.sentScreen]]
+  for (const [type, stream, sent] of kinds) {
+    const want = new Set()
+    if (stream) {
+      for (const id of wantVoice) {
+        const m = member.get(id)
+        if (m?.role === 'obs') {
+          if (m.want !== 'person') continue // the room audio source takes sound only
+          if (type === 'cam' && voice.screen) continue
+        }
+        want.add(id)
+      }
+    }
+    for (const id of want) {
+      if (sent.has(id)) continue
+      sent.add(id)
+      room.addStream(stream, {target: id, metadata: {kind: 'video', type}}).catch(() => sent.delete(id))
+    }
+    for (const id of [...sent]) {
+      if (want.has(id)) continue
+      try { if (stream) room.removeStream(stream, {target: id}) } catch {}
+      sent.delete(id)
     }
   }
   for (const id of [...voice.sentVoice]) {
     if (!wantVoice.has(id)) {
       try { room.removeStream(voice.send, {target: id}) } catch {}
       voice.sentVoice.delete(id)
-    }
-  }
-  for (const id of [...voice.sentVideo]) {
-    if (!wantVoice.has(id) || !voice.video) {
-      try { if (voice.video) room.removeStream(voice.video, {target: id}) } catch {}
-      voice.sentVideo.delete(id)
     }
   }
 }
@@ -775,6 +809,10 @@ function applyVolumes() {
     el.volume = Math.max(0, Math.min(1, settings.volumes[id] ?? 1))
     el.muted = voice.deaf
   }
+  for (const [id, el] of shareAudio) {
+    el.volume = Math.max(0, Math.min(1, settings.shareVolumes[id] ?? 1))
+    el.muted = voice.deaf
+  }
 }
 
 function dropRemote(userId) {
@@ -788,72 +826,194 @@ function dropRemote(userId) {
 }
 
 // ---------- camera and screen ----------
+// You can have your camera and a screen share on at the same time. Each goes out as its own stream.
 
-async function startVideo(kind) {
+const camLook = () => settings.cam
+
+async function startCam() {
   if (!voice.channel) return toast('Join a room first')
-  if (voice.videoKind === kind) return stopVideo()
-  stopVideo()
+  if (voice.cam) return stopCam()
   try {
-    const s = kind === 'cam'
-      ? await navigator.mediaDevices.getUserMedia({video: {width: {ideal: 1280}, height: {ideal: 720}, frameRate: {ideal: 30}}})
-      : await navigator.mediaDevices.getDisplayMedia({video: {frameRate: {ideal: 30}}, audio: false})
-    voice.video = new MediaStream(s.getVideoTracks())
-    voice.videoKind = kind
-    voice.video.getVideoTracks()[0].contentHint = kind === 'cam' ? 'motion' : 'detail'
-    voice.video.getVideoTracks()[0].onended = () => stopVideo()
-    await member.set(prev => ({...prev, cam: kind === 'cam', screen: kind === 'screen'}))
+    const cam = await openCamera({getLook: camLook, onError: () => toast("Background blur couldn't start on this computer, so your camera is showing as is")})
+    voice.cam = cam
+    cam.onEnded(() => stopCam())
+    await member.set(prev => ({...prev, cam: true}))
+    await fillDevices().catch(() => {})
     syncSends()
     render()
   } catch (err) {
-    if (err.name !== 'NotAllowedError') toast(`Couldn't start: ${err.message}`)
+    if (err.name !== 'NotAllowedError') toast(`Couldn't start your camera: ${err.message}`)
   }
 }
 
-function stopVideo() {
-  if (!voice.video) return
-  for (const id of voice.sentVideo) { try { room.removeStream(voice.video, {target: id}) } catch {} }
-  voice.sentVideo.clear()
-  voice.video.getTracks().forEach(t => t.stop())
-  voice.video = null
-  voice.videoKind = null
-  member?.set(prev => ({...prev, cam: false, screen: false}))
+function stopCam() {
+  if (!voice.cam) return
+  for (const id of voice.sentCam) { try { room.removeStream(voice.cam.stream, {target: id}) } catch {} }
+  voice.sentCam.clear()
+  voice.cam.stop()
+  voice.cam = null
+  member?.set(prev => ({...prev, cam: false}))
+  syncSends() // an OBS "one person" source goes back to your screen, if you share one
   render()
 }
-$('camBtn').onclick = () => startVideo('cam')
-$('screenBtn').onclick = () => startVideo('screen')
 
-function showVideo(userId, stream) {
+async function startScreen() {
+  if (!voice.channel) return toast('Join a room first')
+  if (voice.screen) return stopScreen()
+  try {
+    // audio: the picker shows a "Share audio" switch. Chrome and Edge give a tab's sound everywhere,
+    // and the whole computer's sound on Windows. Lodge's own sound is left out where the browser can.
+    const s = await navigator.mediaDevices.getDisplayMedia({
+      video: {frameRate: {ideal: 30}},
+      audio: {echoCancellation: false, noiseSuppression: false, autoGainControl: false, suppressLocalAudioPlayback: false, restrictOwnAudio: true},
+      systemAudio: 'include', selfBrowserSurface: 'exclude', surfaceSwitching: 'include'
+    })
+    const v = s.getVideoTracks()[0]
+    v.contentHint = 'detail'
+    for (const t of s.getAudioTracks()) t.contentHint = 'music'
+    voice.screen = s
+    v.onended = () => stopScreen()
+    if (!s.getAudioTracks().length) toast('Sharing without sound. To share sound too, start again and switch on "Share audio" in the picker')
+    await member.set(prev => ({...prev, screen: true}))
+    syncSends()
+    render()
+  } catch (err) {
+    if (err.name !== 'NotAllowedError') toast(`Couldn't share your screen: ${err.message}`)
+  }
+}
+
+function stopScreen() {
+  if (!voice.screen) return
+  for (const id of voice.sentScreen) { try { room.removeStream(voice.screen, {target: id}) } catch {} }
+  voice.sentScreen.clear()
+  voice.screen.getTracks().forEach(t => t.stop())
+  voice.screen = null
+  member?.set(prev => ({...prev, screen: false}))
+  syncSends()
+  render()
+}
+$('camBtn').onclick = startCam
+$('screenBtn').onclick = startScreen
+
+function showVideo(userId, stream, type) {
   const m = member?.get(userId)
   if (!voice.channel || !m || m.voice !== voice.channel) return
-  remoteVideo.set(userId, {stream})
+  const key = `${userId}|${type}`
+  remoteVideo.set(key, {userId, type, stream, since: remoteVideo.get(key)?.since || Date.now()})
+  if (type === 'screen' && stream.getAudioTracks().length) {
+    // The sound of their screen share plays on its own, with its own volume.
+    let el = shareAudio.get(userId)
+    if (!el) {
+      el = new Audio()
+      el.autoplay = true
+      $('audioBin').append(el)
+      shareAudio.set(userId, el)
+    }
+    el.srcObject = stream
+    if (settings.speaker && el.setSinkId) el.setSinkId(settings.speaker).catch(() => {})
+    applyVolumes()
+    el.play().catch(() => {})
+  }
   renderVideoGrid()
 }
-function dropVideo(userId) {
-  if (remoteVideo.delete(userId)) renderVideoGrid()
+function dropVideo(userId, type) {
+  let changed = false
+  for (const t of type ? [type] : ['cam', 'screen']) {
+    if (remoteVideo.delete(`${userId}|${t}`)) changed = true
+    if (t === 'screen') {
+      const el = shareAudio.get(userId)
+      if (el) { el.srcObject = null; el.remove(); shareAudio.delete(userId) }
+    }
+  }
+  if (focusKey && !remoteVideo.has(focusKey) && !focusKey.startsWith(`${me}|`)) focusKey = null
+  if (changed) renderVideoGrid()
+}
+
+// ---------- the video area ----------
+// With no screens shared, cameras sit in an even grid. When someone shares a screen it takes the
+// big spot ("focus"), and everything else lines up in a strip below. Click any picture in the strip
+// to put it in the big spot. "Grid" shows every picture the same size. Double-click for full screen.
+
+let focusKey = null // the picture you clicked to put in the big spot
+
+function videoTiles() {
+  const tiles = []
+  if (voice.screen) tiles.push({key: `${me}|screen`, userId: me, type: 'screen', stream: voice.screen, since: 0})
+  if (voice.cam) tiles.push({key: `${me}|cam`, userId: me, type: 'cam', stream: voice.cam.stream, since: 0})
+  for (const [key, v] of remoteVideo) tiles.push({key, ...v})
+  return tiles
 }
 
 function renderVideoGrid() {
   const grid = $('videoGrid')
-  const tiles = []
-  if (voice.video) tiles.push([me, {stream: voice.video}])
-  for (const [id, v] of remoteVideo) tiles.push([id, v])
+  const tiles = videoTiles()
   grid.hidden = !tiles.length
-  const want = new Set(tiles.map(([id]) => id))
-  grid.querySelectorAll('.tile').forEach(t => { if (!want.has(t.dataset.id)) t.remove() })
-  for (const [id, v] of tiles) {
-    let tile = grid.querySelector(`.tile[data-id="${CSS.escape(id)}"]`)
+  document.querySelector('.app')?.classList.toggle('has-video', tiles.length > 0)
+  const screens = tiles.filter(t => t.type === 'screen')
+  if (focusKey && !tiles.some(t => t.key === focusKey)) focusKey = null
+  // The big spot: the picture you picked, or else the newest screen someone else shares, or else yours.
+  const auto = [...screens].sort((a, b) => (a.userId === me) - (b.userId === me) || b.since - a.since)[0]
+  const focus = settings.videoView === 'grid' ? null : (tiles.find(t => t.key === focusKey) || auto || null)
+  const mode = focus && tiles.length > 1 ? 'focus' : focus ? 'single' : 'grid'
+  grid.className = `video-grid ${mode} n${Math.min(tiles.length, 9)}`
+
+  let bar = grid.querySelector('.vg-bar')
+  if (!bar) {
+    grid.innerHTML = '<div class="vg-bar"><span class="vg-count"></span><span class="spacer"></span><button type="button" class="vg-view"></button><button type="button" class="vg-cam" title="Camera settings">Camera settings</button></div><div class="vg-stage"></div><div class="vg-strip"></div>'
+    bar = grid.querySelector('.vg-bar')
+    bar.querySelector('.vg-view').onclick = () => {
+      settings.videoView = settings.videoView === 'grid' ? 'focus' : 'grid'
+      if (settings.videoView === 'grid') focusKey = null
+      saveSettings()
+      renderVideoGrid()
+    }
+    bar.querySelector('.vg-cam').onclick = () => openSettings('camera')
+  }
+  bar.querySelector('.vg-count').textContent = `${tiles.length} ${tiles.length === 1 ? 'picture' : 'pictures'}${screens.length ? ` · ${screens.length} ${screens.length === 1 ? 'screen' : 'screens'}` : ''}`
+  const view = bar.querySelector('.vg-view')
+  view.hidden = !screens.length || tiles.length < 2
+  view.textContent = settings.videoView === 'grid' ? 'Focus view' : 'Grid view'
+  bar.querySelector('.vg-cam').hidden = !voice.cam
+
+  const stage = grid.querySelector('.vg-stage'), strip = grid.querySelector('.vg-strip')
+  const want = new Set(tiles.map(t => t.key))
+  grid.querySelectorAll('.tile').forEach(t => { if (!want.has(t.dataset.key)) t.remove() })
+  const all = member?.getAll() || {}
+  for (const t of tiles) {
+    let tile = grid.querySelector(`.tile[data-key="${CSS.escape(t.key)}"]`)
     if (!tile) {
       tile = document.createElement('div')
       tile.className = 'tile'
-      tile.dataset.id = id
+      tile.dataset.key = t.key
       tile.innerHTML = '<video autoplay playsinline muted></video><span class="tag"></span>'
+      tile.onclick = () => {
+        if (tile.parentElement === strip || settings.videoView === 'grid') {
+          focusKey = t.key
+          if (settings.videoView === 'grid') { settings.videoView = 'focus'; saveSettings() }
+          renderVideoGrid()
+        }
+      }
       tile.ondblclick = () => tile.requestFullscreen?.()
-      grid.append(tile)
     }
+    const parent = mode === 'grid' || t.key === focus?.key ? stage : strip
+    if (tile.parentElement !== parent) parent.append(tile)
     const video = tile.querySelector('video')
-    if (video.srcObject !== v.stream) video.srcObject = v.stream
-    tile.querySelector('.tag').textContent = id === me ? 'You' : nameOf(id)
+    if (video.srcObject !== t.stream) video.srcObject = t.stream
+    video.play?.().catch(() => {})
+    const who = t.userId === me ? 'You' : nameOf(t.userId)
+    tile.classList.toggle('screen', t.type === 'screen')
+    tile.classList.toggle('mirror', t.userId === me && t.type === 'cam' && settings.cam.mirror)
+    tile.classList.toggle('speaking', !!all[t.userId]?.speaking && t.type === 'cam')
+    tile.querySelector('.tag').innerHTML = `${t.type === 'screen' ? I.screen : I.cam}<span>${esc(who)}${t.type === 'screen' ? "'s screen" : ''}</span>`
+    tile.title = parent === strip ? 'Click to make this big. Double-click for full screen.' : 'Double-click for full screen'
   }
+  // Keep the order steady: screens first, then cameras, in the order people started.
+  const order = tiles.slice().sort((a, b) => (a.type === 'cam') - (b.type === 'cam') || a.since - b.since)
+  for (const t of order) {
+    const el = grid.querySelector(`.tile[data-key="${CSS.escape(t.key)}"]`)
+    el?.parentElement.append(el)
+  }
+  strip.hidden = mode !== 'focus'
 }
 
 // ---------- mute, deafen, push to talk ----------
@@ -918,9 +1078,11 @@ async function fillDevices() {
   }
   fill($('micSelect'), 'audioinput', settings.mic, 'Microphone')
   fill($('speakerSelect'), 'audiooutput', settings.speaker, 'Speaker')
+  fill($('camSelect'), 'videoinput', settings.cam.device, 'Camera')
 }
 
-$('settingsBtn').onclick = async () => {
+$('settingsBtn').onclick = () => openSettings()
+async function openSettings(section) {
   $('setName').value = settings.name
   document.querySelector(`input[name=mode][value=${settings.mode}]`).checked = true
   $('pttKeyBtn').textContent = keyLabel(settings.pttKey)
@@ -932,9 +1094,55 @@ $('settingsBtn').onclick = async () => {
   $('embedsOn').checked = settings.embeds
   $('autoplayOn').checked = settings.autoplay
   try { if (!voice.mic) await openMic() } catch {}
+  $('camQuality').value = settings.cam.quality
+  $('camBg').value = settings.cam.bg
+  $('camBright').value = settings.cam.bright
+  $('camBrightVal').textContent = `${settings.cam.bright}%`
+  $('camMirror').checked = settings.cam.mirror
+  showCamPreview()
   await fillDevices().catch(() => {})
   $('settings').showModal()
+  if (section === 'camera') $('camSection').scrollIntoView({block: 'start'})
 }
+
+// ---------- camera settings, with a preview ----------
+// The preview shows exactly what others see. "Try my camera" opens it just for you, to set things up first.
+let camTrial = null
+function showCamPreview() {
+  const cam = voice.cam || camTrial
+  $('camPreview').srcObject = cam ? cam.stream : null
+  $('camPreview').hidden = !cam
+  $('camPreview').classList.toggle('mirror', settings.cam.mirror)
+  $('camTry').hidden = !!voice.cam
+  $('camTry').textContent = camTrial ? 'Stop the preview' : 'Try my camera'
+  $('camLive').hidden = !voice.cam
+}
+$('camTry').onclick = async () => {
+  if (camTrial) { camTrial.stop(); camTrial = null; return showCamPreview() }
+  try {
+    camTrial = await openCamera({getLook: camLook, onError: () => toast("Background blur couldn't start on this computer")})
+    camTrial.onEnded(() => { camTrial = null; showCamPreview() })
+    await fillDevices().catch(() => {})
+  } catch (err) {
+    if (err.name !== 'NotAllowedError') toast(`Couldn't start your camera: ${err.message}`)
+  }
+  showCamPreview()
+}
+$('settings').addEventListener('close', () => { if (camTrial) { camTrial.stop(); camTrial = null } $('camPreview').srcObject = null })
+const switchCam = async () => {
+  for (const cam of [voice.cam, camTrial]) {
+    if (cam) await cam.switchCamera().catch(err => toast(`Couldn't switch the camera: ${err.message}`))
+  }
+}
+$('camSelect').onchange = () => { settings.cam.device = $('camSelect').value; saveSettings(); switchCam() }
+$('camQuality').onchange = () => { settings.cam.quality = $('camQuality').value; saveSettings(); switchCam() }
+$('camBg').onchange = () => { settings.cam.bg = $('camBg').value; saveSettings() }
+$('camBright').oninput = () => {
+  settings.cam.bright = Number($('camBright').value)
+  $('camBrightVal').textContent = `${settings.cam.bright}%`
+  saveSettings()
+}
+$('camMirror').onchange = () => { settings.cam.mirror = $('camMirror').checked; saveSettings(); showCamPreview(); renderVideoGrid() }
 $('pttKeyBtn').onclick = () => { capturingKey = true; $('pttKeyBtn').textContent = 'press a key…' }
 document.querySelectorAll('input[name=mode]').forEach(r => { r.onchange = () => { settings.mode = r.value; saveSettings(); renderToolbar() } })
 $('threshold').oninput = () => {
