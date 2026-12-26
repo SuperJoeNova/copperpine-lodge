@@ -107,6 +107,12 @@
           <div class="meter"><div id="meterFill"></div><div id="meterMark"></div></div>
         </label>
         <label class="check"><input type="checkbox" id="noiseFilter" checked> Noise filter and echo cancel (turn off for a good studio mic)</label>
+        <label>Screen share <select id="screenMode">
+          <option value="smooth">Smooth: games and video (up to 60 fps)</option>
+          <option value="balanced">Balanced (30 fps)</option>
+          <option value="sharp">Sharp: text and code (keeps letters crisp)</option>
+        </select>
+          <span class="muted small">Everyone watching gets their own copy of your screen, so a slow upload or a lot of watchers lowers the frame rate. Your own screen picture shows what's going out.</span></label>
         <fieldset id="camSection" class="cam-section">
           <legend>Camera</legend>
           <div class="cam-preview"><video id="camPreview" autoplay playsinline muted hidden></video><button type="button" id="camTry">Try my camera</button><span id="camLive" class="muted small" hidden>Changes show for everyone right away. Only your own view is mirrored.</span></div>

@@ -14,7 +14,7 @@ const HISTORY_CAP = 300
 const settings = Object.assign({
   name: '', mic: '', speaker: '', mode: 'vad', pttKey: 'Backquote', threshold: 0.02,
   noise: true, sounds: true, volumes: {}, recent: [], ownerStyle: true, owned: [], embeds: true, autoplay: true,
-  shareVolumes: {}, videoView: 'focus'
+  shareVolumes: {}, videoView: 'focus', screenMode: 'smooth'
 }, JSON.parse(localStorage.getItem('lodge.settings') || '{}'))
 // Camera look: which camera, picture size, background blur, brightness, and whether your own preview is mirrored.
 settings.cam = {device: '', quality: '720', bg: 'off', bright: 100, mirror: true, ...settings.cam}
@@ -772,7 +772,7 @@ function syncSends() {
     for (const id of want) {
       if (sent.has(id)) continue
       sent.add(id)
-      room.addStream(stream, {target: id, metadata: {kind: 'video', type}}).catch(() => sent.delete(id))
+      room.addStream(stream, {target: id, metadata: {kind: 'video', type}}).then(() => tuneScreenSenders()).catch(() => sent.delete(id))
     }
     for (const id of [...sent]) {
       if (want.has(id)) continue
@@ -863,13 +863,16 @@ async function startScreen() {
   try {
     // audio: the picker shows a "Share audio" switch. Chrome and Edge give a tab's sound everywhere,
     // and the whole computer's sound on Windows. Lodge's own sound is left out where the browser can.
+    const mode = SCREEN_MODES[settings.screenMode] || SCREEN_MODES.smooth
     const s = await navigator.mediaDevices.getDisplayMedia({
-      video: {frameRate: {ideal: 30}},
+      // Big screens (1440p, 4K) are scaled down to 1080p: the picture still looks sharp, and the
+      // computer isn't stuck squeezing millions of extra pixels for every frame.
+      video: {frameRate: {ideal: mode.fps, max: mode.fps}, width: {max: 1920}, height: {max: 1080}},
       audio: {echoCancellation: false, noiseSuppression: false, autoGainControl: false, suppressLocalAudioPlayback: false, restrictOwnAudio: true},
       systemAudio: 'include', selfBrowserSurface: 'exclude', surfaceSwitching: 'include'
     })
     const v = s.getVideoTracks()[0]
-    v.contentHint = 'detail'
+    v.contentHint = mode.hint
     for (const t of s.getAudioTracks()) t.contentHint = 'music'
     voice.screen = s
     v.onended = () => stopScreen()
@@ -877,6 +880,7 @@ async function startScreen() {
     await member.set(prev => ({...prev, screen: true}))
     syncSends()
     render()
+    watchScreenStats()
   } catch (err) {
     if (err.name !== 'NotAllowedError') toast(`Couldn't share your screen: ${err.message}`)
   }
@@ -894,6 +898,92 @@ function stopScreen() {
 }
 $('camBtn').onclick = startCam
 $('screenBtn').onclick = startScreen
+
+// How a screen share is sent. Each person watching gets their own copy, so your upload is
+// shared between them; these are ceilings, and the browser goes lower when the upload is tight.
+//   smooth: games and video. Keeps the frame rate up and lets the picture get softer first.
+//   sharp:  text and code. Keeps letters crisp and lets the frame rate drop first.
+const SCREEN_MODES = {
+  smooth: {fps: 60, hint: 'motion', prefer: 'maintain-framerate', kbps: 6000},
+  balanced: {fps: 30, hint: 'motion', prefer: 'balanced', kbps: 4000},
+  sharp: {fps: 30, hint: 'text', prefer: 'maintain-resolution', kbps: 4000}
+}
+
+function screenSenders() {
+  const track = voice.screen?.getVideoTracks()[0]
+  if (!track || !room?.getPeers) return []
+  const out = []
+  for (const peer of Object.values(room.getPeers())) {
+    for (const sender of peer.connection?.getSenders?.() || []) if (sender.track === track) out.push([peer, sender])
+  }
+  return out
+}
+
+// Tell the browser how to send your screen: frame rate first or sharpness first, and how much it may use.
+async function tuneScreenSenders() {
+  const mode = SCREEN_MODES[settings.screenMode] || SCREEN_MODES.smooth
+  for (const [, sender] of screenSenders()) {
+    try {
+      const p = sender.getParameters()
+      if (!p.encodings?.length) continue
+      const want = e => e.maxBitrate === mode.kbps * 1000 && e.maxFramerate === mode.fps
+      if (p.degradationPreference === mode.prefer && p.encodings.every(want)) continue
+      p.degradationPreference = mode.prefer
+      p.encodings = p.encodings.map(e => ({...e, maxBitrate: mode.kbps * 1000, maxFramerate: mode.fps, priority: 'high', networkPriority: 'high'}))
+      await sender.setParameters(p)
+    } catch {}
+  }
+}
+
+// While you share, your own screen picture shows how it's going out: frames per second, size,
+// and what is holding it back (your upload, or your computer), if anything.
+let screenStatsTimer = null
+let lastScreenBytes = new Map()
+function watchScreenStats() {
+  clearInterval(screenStatsTimer)
+  lastScreenBytes = new Map()
+  voice.screenStats = null
+  const started = Date.now()
+  screenStatsTimer = setInterval(async () => {
+    if (!voice.screen) { clearInterval(screenStatsTimer); voice.screenStats = null; return }
+    await tuneScreenSenders()
+    const trackId = voice.screen.getVideoTracks()[0]?.id
+    const rows = []
+    for (const [peer, sender] of screenSenders()) {
+      const report = await sender.getStats().catch(() => null)
+      if (!report) continue
+      report.forEach(r => {
+        if (r.type !== 'outbound-rtp' || r.kind !== 'video') return
+        const src = r.mediaSourceId && report.get(r.mediaSourceId)
+        if (src && src.trackIdentifier && src.trackIdentifier !== trackId) return
+        const key = `${peer.userId}|${r.ssrc}`
+        const prev = lastScreenBytes.get(key)
+        lastScreenBytes.set(key, {bytes: r.bytesSent, t: r.timestamp})
+        const kbps = prev ? ((r.bytesSent - prev.bytes) * 8) / (r.timestamp - prev.t) : 0
+        rows.push({fps: r.framesPerSecond || 0, height: r.frameHeight || 0, why: r.qualityLimitationReason || 'none', kbps})
+      })
+    }
+    if (!rows.length) { voice.screenStats = null } else {
+      const worst = rows.reduce((a, b) => (b.fps < a.fps ? b : a))
+      voice.screenStats = {
+        fps: Math.round(worst.fps), height: worst.height, viewers: rows.length,
+        mbps: rows.reduce((t, r) => t + r.kbps, 0) / 1000,
+        // The first ~20 seconds the browser is still finding out how fast your upload is, so it starts small on purpose.
+        why: Date.now() - started < 20000 ? 'none' : rows.some(r => r.why === 'cpu') ? 'cpu' : rows.some(r => r.why === 'bandwidth') ? 'bandwidth' : 'none'
+      }
+    }
+    updateOwnScreenTag()
+  }, 2000)
+}
+
+function updateOwnScreenTag() {
+  const tag = document.querySelector(`#videoGrid .tile[data-key="${CSS.escape(`${me}|screen`)}"] .tag span`)
+  if (!tag) return
+  const st = voice.screenStats
+  const why = st?.why === 'bandwidth' ? ' · held back by your upload' : st?.why === 'cpu' ? ' · held back by your computer' : ''
+  tag.textContent = st ? `Your screen · ${st.fps} fps${st.height ? ` · ${st.height}p` : ''} · ${st.mbps.toFixed(1)} Mbps up to ${st.viewers} ${st.viewers === 1 ? 'person' : 'people'}${why}` : 'Your screen'
+  tag.parentElement.title = 'What your screen share is sending right now. Each person watching gets their own copy, so more watchers use more of your upload.'
+}
 
 function showVideo(userId, stream, type) {
   const m = member?.get(userId)
@@ -1004,7 +1094,8 @@ function renderVideoGrid() {
     tile.classList.toggle('screen', t.type === 'screen')
     tile.classList.toggle('mirror', t.userId === me && t.type === 'cam' && settings.cam.mirror)
     tile.classList.toggle('speaking', !!all[t.userId]?.speaking && t.type === 'cam')
-    tile.querySelector('.tag').innerHTML = `${t.type === 'screen' ? I.screen : I.cam}<span>${esc(who)}${t.type === 'screen' ? "'s screen" : ''}</span>`
+    tile.querySelector('.tag').innerHTML = `${t.type === 'screen' ? I.screen : I.cam}<span>${t.type === 'screen' ? (t.userId === me ? 'Your screen' : `${esc(who)}'s screen`) : esc(who)}</span>`
+    if (t.key === `${me}|screen`) updateOwnScreenTag()
     tile.title = parent === strip ? 'Click to make this big. Double-click for full screen.' : 'Double-click for full screen'
   }
   // Keep the order steady: screens first, then cameras, in the order people started.
@@ -1094,6 +1185,7 @@ async function openSettings(section) {
   $('embedsOn').checked = settings.embeds
   $('autoplayOn').checked = settings.autoplay
   try { if (!voice.mic) await openMic() } catch {}
+  $('screenMode').value = settings.screenMode
   $('camQuality').value = settings.cam.quality
   $('camBg').value = settings.cam.bg
   $('camBright').value = settings.cam.bright
@@ -1137,6 +1229,17 @@ const switchCam = async () => {
 $('camSelect').onchange = () => { settings.cam.device = $('camSelect').value; saveSettings(); switchCam() }
 $('camQuality').onchange = () => { settings.cam.quality = $('camQuality').value; saveSettings(); switchCam() }
 $('camBg').onchange = () => { settings.cam.bg = $('camBg').value; saveSettings() }
+$('screenMode').onchange = () => {
+  settings.screenMode = $('screenMode').value
+  saveSettings()
+  const v = voice.screen?.getVideoTracks()[0]
+  if (v) {
+    const mode = SCREEN_MODES[settings.screenMode] || SCREEN_MODES.smooth
+    v.contentHint = mode.hint
+    v.applyConstraints({frameRate: {ideal: mode.fps, max: mode.fps}, width: {max: 1920}, height: {max: 1080}}).catch(() => {})
+    tuneScreenSenders()
+  }
+}
 $('camBright').oninput = () => {
   settings.cam.bright = Number($('camBright').value)
   $('camBrightVal').textContent = `${settings.cam.bright}%`
