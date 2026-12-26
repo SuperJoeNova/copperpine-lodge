@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CopperPine Lodge</title>
+  <link rel="icon" href="./icon.svg?v=cabin" type="image/svg+xml">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <meta name="theme-color" content="#05491A">
+  <script type="module" crossorigin src="./assets/studio-BPnTs7fX.js"></script>
+  <link rel="modulepreload" crossorigin href="./assets/room-DoPV_RY_.js">
+  <link rel="stylesheet" crossorigin href="./assets/studio-BqKTeoGS.css">
+</head>
+<body>
+  <!-- Connect window: pick a name, start or join a space -->
+  <main id="lobby" class="lobby">
+    <section class="connect">
+      <div class="connect-title"><img src="./icon.svg?v=cabin" alt="" class="logo"><span><b class="copper">CopperPine</b> Lodge</span></div>
+      <div class="connect-body">
+        <label>Nickname <input id="nameInput" maxlength="32" placeholder="Joe"></label>
+        <label>Space code <input id="codeInput" placeholder="leave empty to start a new space"></label>
+        <div class="row end">
+          <button id="lobbyProfileBtn" type="button">Profile</button>
+          <button id="installBtn" type="button" title="Put Lodge in your Start menu or app list with its own window" hidden>Install app</button>
+          <span class="spacer"></span>
+          <button id="createBtn">New space</button>
+          <button id="joinBtn" class="primary">Connect</button>
+        </div>
+        <div id="recentWrap" hidden>
+          <div class="section-label">Recent spaces</div>
+          <div id="recentList" class="recent"></div>
+        </div>
+        <p id="lobbyError" class="error" hidden></p>
+      </div>
+      <div class="connect-foot muted">Voice rooms for up to 6, text chat and an OBS add-on. No accounts, no server.</div>
+    </section>
+  </main>
+
+  <!-- The app -->
+  <div id="app" class="app" hidden>
+    <header class="toolbar">
+      <div class="tb-group">
+        <img src="./icon.svg?v=cabin" alt="" class="logo small">
+        <span class="tb-title"><b class="copper">Lodge</b></span>
+      </div>
+      <div class="tb-sep"></div>
+      <div class="tb-group">
+        <button id="muteBtn" class="tool" title="Mute your mic (M)"></button>
+        <button id="deafBtn" class="tool" title="Mute your speakers (D)"></button>
+        <button id="pttBtn" class="tool ptt" title="Hold to talk" hidden></button>
+      </div>
+      <div class="tb-sep"></div>
+      <div class="tb-group">
+        <button id="camBtn" class="tool" title="Camera"></button>
+        <button id="screenBtn" class="tool" title="Share a window or screen"></button>
+        <button id="leaveVoiceBtn" class="tool" title="Leave the room"></button>
+      </div>
+      <div class="tb-sep"></div>
+      <div class="tb-group">
+        <button id="addVoice" class="tool" title="New room"></button>
+        <button id="inviteBtn" class="tool" title="Copy invite link"></button>
+        <button id="obsBtn" class="tool" title="OBS add-on"></button>
+      </div>
+      <div class="spacer"></div>
+      <button id="profileBtn" class="tool" title="Your profile and look"></button>
+      <button id="settingsBtn" class="tool" title="Settings"></button>
+    </header>
+
+    <section class="pane tree-pane">
+      <div id="tree" class="tree"></div>
+    </section>
+
+    <section class="pane info-pane">
+      <div id="videoGrid" class="video-grid" hidden></div>
+      <div id="info" class="info"></div>
+    </section>
+
+    <section class="pane chat-pane">
+      <div class="tabs" id="tabs"></div>
+      <div id="messages" class="log"></div>
+      <form id="composer" class="composer"><input id="msgInput" maxlength="2000" placeholder="Type a message" autocomplete="off"><button>Send</button></form>
+    </section>
+
+    <footer class="statusbar">
+      <span class="led" id="statusLed"></span>
+      <span id="statusText">Connected</span>
+      <div class="spacer"></div>
+      <button type="button" id="updateBtn" class="update-btn" hidden>New version ready · Reload</button>
+      <span id="meMode" class="muted"></span>
+      <div class="mini-meter" title="Your mic level"><div id="miniMeter"></div></div>
+    </footer>
+  </div>
+
+  <!-- Settings -->
+  <dialog id="settings" class="modal">
+    <form method="dialog" class="modal-body">
+      <div class="modal-title">Settings</div>
+      <div class="modal-content">
+        <label>Nickname <input id="setName" maxlength="32"></label>
+        <label>Microphone <select id="micSelect"></select></label>
+        <label>Speaker <select id="speakerSelect"></select></label>
+        <fieldset>
+          <legend>Talk with</legend>
+          <label class="check"><input type="radio" name="mode" value="vad" checked> Voice activity</label>
+          <label class="check"><input type="radio" name="mode" value="ptt"> Push to talk <button type="button" id="pttKeyBtn" class="key">`</button></label>
+        </fieldset>
+        <label>Sensitivity <span class="muted small">(the bar turns copper when you'd be heard)</span>
+          <input type="range" id="threshold" min="0.002" max="0.15" step="0.002">
+          <div class="meter"><div id="meterFill"></div><div id="meterMark"></div></div>
+        </label>
+        <label class="check"><input type="checkbox" id="noiseFilter" checked> Noise filter and echo cancel (turn off for a good studio mic)</label>
+        <label>Screen share <select id="screenMode">
+          <option value="smooth">Smooth: games and video (up to 60 fps)</option>
+          <option value="balanced">Balanced (30 fps)</option>
+          <option value="sharp">Sharp: text and code (keeps letters crisp)</option>
+        </select>
+          <span class="muted small">Everyone watching gets their own copy of your screen, so a slow upload or a lot of watchers lowers the frame rate. Your own screen picture shows what's going out.</span></label>
+        <fieldset id="camSection" class="cam-section">
+          <legend>Camera</legend>
+          <div class="cam-preview"><video id="camPreview" autoplay playsinline muted hidden></video><button type="button" id="camTry">Try my camera</button><span id="camLive" class="muted small" hidden>Changes show for everyone right away. Only your own view is mirrored.</span></div>
+          <label>Camera <select id="camSelect"></select></label>
+          <label>Picture size <select id="camQuality">
+            <option value="480">Small (480p, easiest on slow internet)</option>
+            <option value="720">Normal (720p)</option>
+            <option value="1080">Sharp (1080p)</option>
+          </select></label>
+          <label>Background <select id="camBg">
+            <option value="off">As is</option>
+            <option value="light">Light blur</option>
+            <option value="strong">Strong blur</option>
+          </select></label>
+          <label>Brightness <span class="vol-row"><input type="range" id="camBright" min="50" max="160" step="5"><span class="muted small" id="camBrightVal">100%</span></span></label>
+          <label class="check"><input type="checkbox" id="camMirror" checked> Mirror my own view (others always see you the right way round)</label>
+          <p class="muted small">Blur finds you in the picture right on this computer. Nothing is sent anywhere to do it.</p>
+        </fieldset>
+        <label class="check"><input type="checkbox" id="joinSounds" checked> Sounds when people join or leave your room</label>
+        <label class="check"><input type="checkbox" id="ownerStyle" checked> Show each space in its owner's style (Ctrl+Shift+L switches it for now)</label>
+        <label class="check"><input type="checkbox" id="embedsOn" checked> Show videos and songs on profile pages (they load from YouTube, Spotify and other sites)</label>
+        <label class="check"><input type="checkbox" id="autoplayOn" checked> Let a profile song start playing when you open someone's page</label>
+        <p class="muted small">Push to talk works while this tab is in front, or hold the talk button. The desktop app will make the key work while a game is in front.</p>
+        <p class="muted small" id="versionText"></p>
+      </div>
+      <div class="modal-foot"><button class="primary" value="ok">OK</button></div>
+    </form>
+  </dialog>
+
+  <!-- OBS add-on links -->
+  <dialog id="obsDialog" class="modal">
+    <form method="dialog" class="modal-body">
+      <div class="modal-title">OBS add-on</div>
+      <div class="modal-content">
+        <p class="muted small">In OBS, add a <b>Browser</b> source and paste one of these links. Tick <b>Control audio via OBS</b> for the ones with sound. Your own mic stays on your normal OBS mic source, so it's never doubled.</p>
+        <label>Room <select id="obsRoom"></select></label>
+        <div class="section-label">Who's talking overlay</div>
+        <p class="muted small">Names light up copper when someone talks. No sound. 400 × 600 works well.</p>
+        <div class="copy-row"><input id="obsOverlay" readonly><button type="button" data-copy="obsOverlay">Copy</button></div>
+        <div class="section-label">Everyone's voice in one source</div>
+        <p class="muted small">Everyone in the room except you, as one audio source.</p>
+        <div class="copy-row"><input id="obsRoomAudio" readonly><button type="button" data-copy="obsRoomAudio">Copy</button></div>
+        <div class="section-label">One person, clean</div>
+        <p class="muted small">Their voice on its own, plus their screen (with its sound) when they share one, or else their camera. 1920 × 1080.</p>
+        <div id="obsPeople" class="obs-people"></div>
+      </div>
+      <div class="modal-foot"><button class="primary" value="ok">OK</button></div>
+    </form>
+  </dialog>
+
+  <!-- Profile and look editor (filled in by src/editor.js) -->
+  <dialog id="profileDialog" class="modal wide"></dialog>
+  <input type="file" id="importFile" accept="application/json,.json" hidden>
+
+  <!-- A person's profile page (filled in by src/page.js) -->
+  <dialog id="pageDialog" class="pp-dialog" aria-label="Profile page"><div id="ppHost"></div><button type="button" id="ppClose" title="Close (Esc)">✕ Close</button></dialog>
+
+  <div id="toast" class="toast" hidden></div>
+  <div id="audioBin" hidden></div>
+</body>
+</html>
