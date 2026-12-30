@@ -6,7 +6,17 @@ One space with a channel tree: rooms, and who's in each, with a chat log under i
 - **Voice rooms:** up to 6 people each. Push to talk or voice activity, a volume slider
   for each person, mute and deafen, a noise filter, and join and leave sounds.
 - **Chat:** a tab for the whole space and one for your room. People who join late get
-  the earlier messages, and each computer keeps its own copy.
+  the earlier messages, and each computer keeps its own copy. Send pictures and files (up to 25 MB)
+  with the paperclip, by pasting, or by dropping them on the chat. React with an emoji, and type `@`
+  to mention someone. **Settings** can show a notice for new messages, or only @mentions, while
+  Lodge is in the background.
+- **Owner tools:** whoever made a space owns it. Click someone to mute them for everyone, kick them
+  (out for 5 minutes) or ban them (out until you let them back in). Click the space name to set a
+  password: people already inside stay in, newcomers need it. The owner's powers live on the
+  computer that made the space.
+- **Dropped connections:** Lodge reconnects by itself. A bar shows while it's trying, others see
+  "lost their connection", and chat you missed comes back. If it can't get through, **Rejoin now**
+  puts you back in your room.
 - **On a phone:** tap a room to join, and hold the Talk button in push-to-talk mode.
 - **Camera and screen share** inside a voice room, both at once if you like. Screen shares carry sound
   when you switch on **Share audio** in the picker (a browser tab's sound everywhere, the whole
@@ -68,6 +78,9 @@ Click **OBS** in the toolbar, then paste a link into OBS as a **Browser** source
 - **Everyone's voice in one source:** everyone in the room except you.
 - **One person, clean:** one person's voice, plus their screen (with its sound) when they share one, or else their camera.
 
+In a space with a password, copy the links after the password is set (they carry proof that you
+know it, not the password itself), and copy them again if it changes.
+
 Tick **Control audio via OBS** for the ones with sound. Your own mic stays on your normal
 OBS mic source, so it's never doubled.
 
@@ -116,3 +129,5 @@ The `dist` folder is a plain static site (GitHub Pages works).
 - Push to talk only works while the Lodge tab is in front. The desktop app will fix that.
 - A relay (TURN) server for strict networks that block direct connections.
 - More than 6 people in one voice room (needs a small server).
+- A ban follows a person's browser, so someone could come back from another browser or a private
+  window. Set a password to stop that.

@@ -75,8 +75,11 @@
 
     <section class="pane chat-pane">
       <div class="tabs" id="tabs"></div>
+      <div id="connBar" class="conn-bar" hidden><span class="spin" aria-hidden="true"></span><span id="connText">Reconnecting…</span><button type="button" id="connRejoin" hidden>Rejoin now</button></div>
       <div id="messages" class="log"></div>
-      <form id="composer" class="composer"><input id="msgInput" maxlength="2000" placeholder="Type a message" autocomplete="off"><button>Send</button></form>
+      <div id="mentionBox" class="mention-box" hidden></div>
+      <form id="composer" class="composer"><button type="button" id="attachBtn" class="attach" title="Send a picture or file (or paste, or drop it here)" aria-label="Send a picture or file"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/></svg></button><input id="msgInput" maxlength="2000" placeholder="Type a message" autocomplete="off"><button>Send</button></form>
+      <input type="file" id="fileInput" multiple hidden>
     </section>
 
     <footer class="statusbar">
@@ -132,6 +135,11 @@
           <p class="muted small">Blur finds you in the picture right on this computer. Nothing is sent anywhere to do it.</p>
         </fieldset>
         <label class="check"><input type="checkbox" id="joinSounds" checked> Sounds when people join or leave your room</label>
+        <label>Notices when Lodge is in the background <select id="notifyMode">
+          <option value="all">Every new message</option>
+          <option value="mentions">Only when someone @mentions me</option>
+          <option value="off">Off</option>
+        </select></label>
         <label class="check"><input type="checkbox" id="ownerStyle" checked> Show each space in its owner's style (Ctrl+Shift+L switches it for now)</label>
         <label class="check"><input type="checkbox" id="embedsOn" checked> Show videos and songs on profile pages (they load from YouTube, Spotify and other sites)</label>
         <label class="check"><input type="checkbox" id="autoplayOn" checked> Let a profile song start playing when you open someone's page</label>
@@ -169,6 +177,31 @@
 
   <!-- A person's profile page (filled in by src/page.js) -->
   <dialog id="pageDialog" class="pp-dialog" aria-label="Profile page"><div id="ppHost"></div><button type="button" id="ppClose" title="Close (Esc)">✕ Close</button></dialog>
+
+  <!-- A space with a password -->
+  <dialog id="gateDialog" class="modal">
+    <form id="gateForm" class="modal-body">
+      <div class="modal-title" id="gateTitle">This space has a password</div>
+      <div class="modal-content">
+        <p class="muted small">The owner locked this space. Type its password to come in. Lodge remembers it on this computer.</p>
+        <label>Password <input id="gateInput" type="password" autocomplete="off" maxlength="200"></label>
+        <p class="error small" id="gateError" hidden>That's not the password.</p>
+      </div>
+      <div class="modal-foot"><button type="button" id="gateLeave">Leave</button><button class="primary">Come in</button></div>
+    </form>
+  </dialog>
+
+  <!-- The owner sets the password -->
+  <dialog id="passDialog" class="modal">
+    <form id="passForm" class="modal-body">
+      <div class="modal-title" id="passTitle">Set a space password</div>
+      <div class="modal-content">
+        <p class="muted small">New people need the code and this password to come in. Everyone here now stays in. Tell your friends the password yourself; Lodge never sends it anywhere else. OBS links made before a change need copying again.</p>
+        <label>Password <input id="passInput" type="text" autocomplete="off" maxlength="200" minlength="4"></label>
+      </div>
+      <div class="modal-foot"><button type="button" id="passOff" class="danger" hidden>Turn the password off</button><button type="button" id="passCancel">Cancel</button><button class="primary">Save</button></div>
+    </form>
+  </dialog>
 
   <div id="toast" class="toast" hidden></div>
   <div id="audioBin" hidden></div>

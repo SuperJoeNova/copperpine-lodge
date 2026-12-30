@@ -4,6 +4,9 @@ import {loadProfile, saveProfile, normalizeProfile, normalizeChat, applyLook, lo
 import {openEditor} from './editor.js'
 import {openCamera} from './camera.js'
 import {showPage, pageShownFor, refreshPagePictures, setupPageDialog} from './page.js'
+import {emptyRules, looksLikeRecord, verifyRecord, keyId, iOwnKey, ownerKeyFor, makeOwnerKey, signRules, knownOwner, rememberOwner,
+  savedRecord, saveRecord, savedPass, savePass, makePass, passMatches, knockFor} from './owner.js'
+import {MAX_FILE, getFile, hasFile, fileUrl, putFile, isPicture, preparePicture, sizeText} from './files.js'
 
 const $ = id => document.getElementById(id)
 const VOICE_CAP = 6
@@ -14,7 +17,7 @@ const HISTORY_CAP = 300
 const settings = Object.assign({
   name: '', mic: '', speaker: '', mode: 'vad', pttKey: 'Backquote', threshold: 0.02,
   noise: true, sounds: true, volumes: {}, recent: [], ownerStyle: true, owned: [], embeds: true, autoplay: true,
-  shareVolumes: {}, videoView: 'focus', screenMode: 'smooth'
+  shareVolumes: {}, videoView: 'focus', screenMode: 'smooth', notify: 'all', notifyAsked: false
 }, JSON.parse(localStorage.getItem('lodge.settings') || '{}'))
 // Camera look: which camera, picture size, background blur, brightness, and whether your own preview is mirrored.
 settings.cam = {device: '', quality: '720', bg: 'off', bright: 100, mirror: true, ...settings.cam}
@@ -38,7 +41,11 @@ const I = {
   server: svg('<rect x="4" y="4" width="16" height="7" rx="1.5"/><rect x="4" y="13" width="16" height="7" rx="1.5"/><path d="M8 7.5h.01M8 16.5h.01"/>'),
   chan: svg('<path d="M4 5h16v11H9l-5 4z"/>'),
   idle: svg('<circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/>'),
-  profile: svg('<circle cx="10" cy="8" r="3.5"/><path d="M3 20a7 7 0 0 1 11-5.7"/><path d="M18 13l1.2 2.5 2.8.4-2 1.9.5 2.7-2.5-1.3-2.5 1.3.5-2.7-2-1.9 2.8-.4z"/>')
+  profile: svg('<circle cx="10" cy="8" r="3.5"/><path d="M3 20a7 7 0 0 1 11-5.7"/><path d="M18 13l1.2 2.5 2.8.4-2 1.9.5 2.7-2.5-1.3-2.5 1.3.5-2.7-2-1.9 2.8-.4z"/>'),
+  file: svg('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>'),
+  clip: svg('<path d="M20 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/>'),
+  crown: svg('<path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5z"/>'),
+  lock: svg('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>')
 }
 const tool = (id, icon, label) => { $(id).innerHTML = `${icon}<span class="tl">${label}</span>` }
 
@@ -56,6 +63,19 @@ const messages = new Map() // chat key -> [{id, ch, from, name, text, ts}]
 const events = [] // local "Sam joined Lounge" lines for the space tab
 const unread = new Set()
 let historyAsked = false
+
+// ---------- owner rules (see owner.js) ----------
+
+let modState = null
+let rules = emptyRules() // what's in force: bans, kicks, muted for everyone, the password
+let rulesPub = null // the owner key that signed them
+const trusted = new Set() // people who showed they know the space password
+let myKnock = '' // our proof that we know it
+let pendingPass = '' // a new password the owner just sent us, waiting for the rules that use it
+let rulesFromRoom = false // false while we only have our own saved copy of the rules
+const goodbye = new Map() // userId -> when they said they were leaving on purpose
+const lost = new Map() // userId -> {name, voice, since} for people whose connection dropped
+const conn = {offline: !navigator.onLine, lostAll: 0, hadPeers: false}
 
 // ---------- profiles and looks ----------
 
@@ -238,9 +258,34 @@ function chime(up = true) {
   } catch {}
 }
 
+// ---------- who's let in ----------
+
+const isOwnerId = id => rules.owners.includes(id)
+const amOwner = () => !!rulesPub && iOwnKey(code, rulesPub)
+function blockedReason(id) {
+  if (id === me) return ''
+  if (rules.bans[id]) return 'banned'
+  if ((rules.kicks[id] || 0) > Date.now()) return 'kicked'
+  if (rules.pass && !trusted.has(id) && !isOwnerId(id)) return 'locked'
+  return ''
+}
+const allowed = id => !blockedReason(id)
+const lockedOut = () => !!rules.pass && !myKnock && !amOwner()
+// Who our messages go to: everyone, or only the people who are let in.
+function targets() {
+  const gated = rules.pass || Object.keys(rules.bans).length || Object.values(rules.kicks).some(t => t > Date.now())
+  if (!gated) return null
+  return Object.keys(member?.getAll() || {}).filter(id => id !== me && allowed(id))
+}
+const sendTo = (action, data) => {
+  const t = targets()
+  if (t && !t.length) return Promise.resolve()
+  return action.send(data, t ? {target: t} : undefined)
+}
+
 function members() {
   const out = {}
-  for (const [id, m] of Object.entries(member?.getAll() || {})) if (m && m.role === 'member') out[id] = m
+  for (const [id, m] of Object.entries(member?.getAll() || {})) if (m && m.role === 'member' && allowed(id)) out[id] = m
   const self = member?.get(me)
   if (self) out[me] = {...self, speaking: voice.gateOpen && !voice.muted}
   return out
@@ -293,8 +338,8 @@ async function enterSpace(rawCode, {own = false} = {}) {
   act.msg = room.makeAction('msg')
   act.history = room.makeAction('history', {kind: 'request'})
   act.asset = room.makeAction('asset', {kind: 'request'})
-  act.asset.onRequest(ref => {
-    if (typeof ref !== 'string') return null
+  act.asset.onRequest((ref, {userId}) => {
+    if (typeof ref !== 'string' || !allowed(userId)) return null
     if (ref === myPage.ref) return myPage.json
     return localAsset(ref) || null
   })
@@ -304,6 +349,8 @@ async function enterSpace(rawCode, {own = false} = {}) {
     // Once a space has an owner, only that owner's profile can restyle it.
     validate: (next, {prev}) => !prev?.ownerPid || next?.ownerPid === prev.ownerPid
   })
+  setupRules()
+  setupChatExtras()
 
   await member.set({role: 'member', name: settings.name, voice: null, muted: false, deaf: false, speaking: false, cam: false, screen: false})
   await refreshPageRef()
@@ -321,15 +368,18 @@ async function enterSpace(rawCode, {own = false} = {}) {
     const prev = c.prev
     if (value?.role === 'member' || prev?.role === 'member') {
       const who = value?.name || prev?.name || 'Someone'
-      if (!prev && value) logEvent(`${who} connected`)
-      else if (prev && !value) logEvent(`${who} disconnected`)
+      if (!prev && value) {
+        if (lost.has(c.userId)) { lost.delete(c.userId); logEvent(`${who} is back`) }
+        else logEvent(`${who} connected`)
+      } else if (prev && !value) noteLeave(c.userId, prev)
       else if (prev?.voice !== value?.voice) logEvent(value?.voice ? `${who} joined ${value.voice}` : `${who} left ${prev.voice}`)
     }
     if (voice.channel && prev?.voice !== value?.voice && value?.role === 'member') {
       if (value?.voice === voice.channel) chime(true)
       else if (prev?.voice === voice.channel) chime(false)
     }
-    if (value?.role === 'member') askHistory(c.userId)
+    if (value?.role === 'member' && !rules.pass && allowed(c.userId)) askHistory(c.userId)
+    if (value && !c.self) connBack()
     if (!value || value.voice !== voice.channel) dropRemote(c.userId)
     if (value && !value.cam) dropVideo(c.userId, 'cam')
     if (value && !value.screen) dropVideo(c.userId, 'screen')
@@ -337,7 +387,9 @@ async function enterSpace(rawCode, {own = false} = {}) {
     render()
   }, {replay: true})
 
+  room.onUserJoin(({userId}) => { if (myKnock) knock(userId, false) })
   room.onUserLeave(({userId}) => {
+    trusted.delete(userId)
     voice.sentVoice.delete(userId)
     voice.sentCam.delete(userId)
     voice.sentScreen.delete(userId)
@@ -349,23 +401,319 @@ async function enterSpace(rawCode, {own = false} = {}) {
   layout.onChange(() => render(), {replay: true})
 
   room.onPeerStream((stream, {userId, metadata}) => {
+    if (!allowed(userId)) return
     if (metadata?.kind === 'video') return showVideo(userId, stream, metadata.type === 'screen' ? 'screen' : 'cam')
     attachAudio(userId, stream)
   }, {replay: true})
 
-  act.msg.onMessage((m, {userId}) => addMessage({...m, from: userId, name: nameOf(userId)}))
-  act.history.onRequest(() => exportHistory())
+  act.msg.onMessage((m, {userId}) => {
+    if (!allowed(userId)) return
+    addMessage({...m, from: userId, name: nameOf(userId)})
+    if (m && typeof m.text === 'string') notifyMessage({...m, from: userId, name: nameOf(userId)})
+  })
+  act.history.onRequest((_, {userId}) => (allowed(userId) ? exportHistory() : []))
   room.onError(err => toast(`Connection problem: ${err.message || err.code}`))
 
   openTab('space')
   render()
 }
 
+// ---------- owner rules ----------
+// The owner's computer signs the rules; everyone else checks and enforces them.
+
+function setupRules() {
+  rules = emptyRules()
+  rulesPub = null
+  rulesFromRoom = false
+  trusted.clear()
+  myKnock = ''
+  pendingPass = ''
+  modState = room.makeState('mod', null, {
+    maxBytes: 30000,
+    // Only a newer record from the same owner key can replace the one we have.
+    validate: (next, {prev}) => looksLikeRecord(next) && (!looksLikeRecord(prev) || (keyId(next.pub) === keyId(prev.pub) && next.body.v > prev.body.v))
+  })
+  act.knock = room.makeAction('knock')
+  act.passnew = room.makeAction('passnew')
+  act.bye = room.makeAction('bye')
+  act.knock.onMessage((m, {userId}) => onKnock(userId, m))
+  act.bye.onMessage((_, {userId}) => goodbye.set(userId, Date.now()))
+  act.passnew.onMessage(async (m, {userId}) => {
+    // Only the owner can hand out a new password, so people already here stay in.
+    if (!isOwnerId(userId) || typeof m?.pw !== 'string') return
+    pendingPass = m.pw.slice(0, 200)
+    if (rules.pass && await passMatches(pendingPass, rules.pass)) await admit(pendingPass)
+  })
+  modState.onChange(value => handleRecord(value), {replay: true})
+  // Rules we saved last time count until the space hands us newer ones.
+  const saved = savedRecord(code)
+  if (saved) handleRecord(saved, {fromSave: true})
+  setTimeout(ensureRules, 3500)
+}
+
+async function handleRecord(r, {fromSave = false} = {}) {
+  if (!r) return
+  const body = await verifyRecord(r)
+  if (!body) return
+  const id = keyId(r.pub)
+  const known = knownOwner(code)
+  if (known && known !== id) return // someone else's key: not the owner we know
+  if (rulesPub && body.v <= rules.v) {
+    if (!fromSave && body.v < rules.v) republishIfNewer()
+    if (!fromSave && body.v === rules.v && !rulesFromRoom) { rulesFromRoom = true; enforceRules() }
+    return
+  }
+  rememberOwner(code, id)
+  if (!fromSave) rulesFromRoom = true
+  const passChanged = JSON.stringify(body.pass) !== JSON.stringify(rules.pass)
+  rules = body
+  rulesPub = r.pub
+  saveRecord(code, r)
+  if (passChanged) await onPassChanged()
+  enforceRules()
+}
+
+// Someone brought back older rules than ours: put ours back.
+function republishIfNewer() {
+  const saved = savedRecord(code)
+  if (saved && looksLikeRecord(saved) && saved.body.v > (modState.get()?.body?.v || 0)) modState.set(saved).catch(() => {})
+}
+
+async function onPassChanged() {
+  trusted.clear()
+  myKnock = ''
+  if (!rules.pass) { knockDone(); return }
+  if (!amOwner() && pendingPass) toast('The owner put a password on this space. You stay in.')
+  const pw = [savedPass(code), pendingPass].find(Boolean)
+  if (pw && await passMatches(pw, rules.pass)) await admit(pw)
+  else if (pendingPass && await passMatches(pendingPass, rules.pass)) await admit(pendingPass)
+}
+
+async function admit(pw) {
+  historyAsked = false
+  savePass(code, pw)
+  myKnock = await knockFor(pw, rules.pass)
+  trusted.clear()
+  $('gateDialog').close?.()
+  for (const id of Object.keys(member?.getAll() || {})) if (id !== me) knock(id, false)
+  knockDone()
+}
+function knockDone() {
+  syncSends()
+  render()
+  if (!rules.pass) for (const id of Object.keys(members())) if (id !== me) { askHistory(id); break }
+}
+
+function knock(userId, ack) {
+  if (!myKnock) return
+  act.knock.send({k: myKnock, ack}, {target: userId}).catch(() => {})
+}
+function onKnock(userId, m) {
+  if (!rules.pass || typeof m?.k !== 'string') return
+  if (!myKnock || m.k !== myKnock) return
+  const fresh = !trusted.has(userId)
+  trusted.add(userId)
+  if (!m.ack) knock(userId, true)
+  else askHistory(userId) // an answer means they've let us in, so they'll share the chat
+  if (fresh) { syncSends(); render() }
+}
+
+function enforceRules() {
+  const mine = rules.bans[me] ? 'banned' : (rules.kicks[me] || 0) > Date.now() ? 'kicked' : ''
+  // Our own saved copy may be old (the owner may have let us back in), so give the space a
+  // few seconds to hand us its newer rules before going by the saved ones.
+  if (mine && !rulesFromRoom) { clearTimeout(enforceRules.wait); enforceRules.wait = setTimeout(() => { rulesFromRoom = true; enforceRules() }, 5000); return }
+  if (mine === 'banned') return removedFromSpace("The space's owner removed you from this space.")
+  if (mine === 'kicked') return removedFromSpace("The space's owner asked you to leave. You can come back in a few minutes.")
+  if (lockedOut() && room) showGate()
+  else if ($('gateDialog').open) $('gateDialog').close()
+  if (rules.muted[me] && !enforceRules.mutedShown) { enforceRules.mutedShown = true; toast('The owner muted you for everyone') }
+  if (!rules.muted[me]) enforceRules.mutedShown = false
+  for (const id of [...remoteAudio.keys(), ...[...remoteVideo.values()].map(v => v.userId)]) if (!allowed(id)) dropRemote(id)
+  syncSends()
+  applyVolumes()
+  render()
+}
+
+function removedFromSpace(text) {
+  const was = code
+  settings.recent = settings.recent.filter(c => c !== was)
+  saveSettings()
+  sessionStorage.setItem('lodge.removed', text)
+  try { act.bye?.send(true) } catch {}
+  location.hash = ''
+  location.reload()
+}
+
+// Make sure the space has its rules: bring back saved ones, or start them as the owner.
+async function ensureRules() {
+  if (!room) return
+  const here = modState.get()
+  const saved = savedRecord(code)
+  if (!looksLikeRecord(here) && looksLikeRecord(saved) && knownOwner(code) === keyId(saved.pub)) {
+    await modState.set(saved).catch(() => {})
+  }
+  const known = knownOwner(code)
+  const mineKey = ownerKeyFor(code)
+  if (!mineKey && settings.owned.includes(code) && !known) {
+    // You made this space, so you're its owner.
+    await makeOwnerKey(code)
+    rememberOwner(code, keyId(ownerKeyFor(code).pub))
+  }
+  const k = ownerKeyFor(code)
+  if (k && keyId(k.pub) === knownOwner(code) && (!rules.v || !rules.owners.includes(me) || rules.ownerName !== settings.name)) {
+    await publishRules(b => {
+      b.owners = [me, ...b.owners.filter(id => id !== me)].slice(0, 6)
+    })
+  }
+}
+
+async function publishRules(change) {
+  const body = JSON.parse(JSON.stringify(rules))
+  change(body)
+  const saved = savedRecord(code)
+  body.v = Math.max(rules.v, saved?.body?.v || 0, modState.get()?.body?.v || 0) + 1
+  body.ts = Date.now()
+  body.ownerName = settings.name
+  // Old kicks that have run out don't need to travel around any more.
+  for (const [id, t] of Object.entries(body.kicks)) if (t < Date.now()) delete body.kicks[id]
+  const r = await signRules(code, body)
+  await handleRecord(r)
+  await modState.set(r).catch(err => toast(`Couldn't share the change: ${err.message}`))
+}
+
+async function ownerAction(kind, id) {
+  if (!amOwner()) return
+  const name = members()[id]?.name || nameOf(id)
+  if (kind === 'kick') await publishRules(b => { b.kicks[id] = Date.now() + 5 * 60_000 })
+  if (kind === 'ban') await publishRules(b => { b.bans[id] = name; delete b.muted[id] })
+  if (kind === 'unban') await publishRules(b => { delete b.bans[id]; delete b.kicks[id] })
+  if (kind === 'mute') await publishRules(b => { b.muted[id] = name })
+  if (kind === 'unmute') await publishRules(b => { delete b.muted[id] })
+  if (kind === 'kick' || kind === 'ban') { selected = 'space'; logEvent(`You ${kind === 'kick' ? 'kicked' : 'banned'} ${name}`) }
+  render()
+}
+
+// The owner sets, changes or removes the password. People already here are handed the new
+// one first, so nobody gets locked out of a space they're in.
+async function setSpacePassword(pw) {
+  if (!amOwner()) return
+  if (pw) {
+    const t = Object.keys(member?.getAll() || {}).filter(id => id !== me && allowed(id) && member.get(id)?.role === 'member')
+    if (t.length) await act.passnew.send({pw}, {target: t}).catch(() => {})
+    pendingPass = pw
+    const pass = await makePass(pw)
+    await new Promise(r => setTimeout(r, 300))
+    await publishRules(b => { b.pass = pass })
+    toast('Password on. People need it to come in.')
+  } else {
+    await publishRules(b => { b.pass = null })
+    savePass(code, '')
+    toast('Password off. Anyone with the code can come in.')
+  }
+}
+
+function showGate() {
+  const d = $('gateDialog')
+  if (d.open) return
+  $('gateError').hidden = true
+  $('gateInput').value = ''
+  $('gateTitle').textContent = `${code} has a password`
+  d.showModal()
+  setTimeout(() => $('gateInput').focus(), 50)
+}
+$('gateForm').onsubmit = async e => {
+  e.preventDefault()
+  const pw = $('gateInput').value
+  if (await passMatches(pw, rules.pass)) await admit(pw)
+  else { $('gateError').hidden = false; $('gateInput').select() }
+}
+$('gateLeave').onclick = () => { $('gateDialog').close(); location.hash = ''; location.reload() }
+$('gateDialog').addEventListener('cancel', e => e.preventDefault())
+
+function openPassDialog() {
+  $('passInput').value = ''
+  $('passTitle').textContent = rules.pass ? 'Change the space password' : 'Set a space password'
+  $('passOff').hidden = !rules.pass
+  $('passDialog').showModal()
+}
+$('passForm').onsubmit = async e => {
+  e.preventDefault()
+  const pw = $('passInput').value.trim()
+  if (pw.length < 4) { toast('Use at least 4 characters'); return }
+  $('passDialog').close()
+  await setSpacePassword(pw)
+}
+$('passOff').onclick = async () => { $('passDialog').close(); await setSpacePassword('') }
+$('passCancel').onclick = () => $('passDialog').close()
+
+// ---------- dropped connections ----------
+// Lodge reconnects by itself. This tells people what's going on while it does.
+
+function noteLeave(userId, prev) {
+  const who = prev?.name || 'Someone'
+  setTimeout(() => {
+    if (member?.get(userId)) return // already back
+    if (Date.now() - (goodbye.get(userId) || 0) < 8000) return logEvent(`${who} disconnected`)
+    lost.set(userId, {name: who, voice: prev?.voice || null, since: Date.now()})
+    logEvent(`${who} lost their connection. Lodge will bring them back if they reconnect.`)
+    render()
+    setTimeout(() => { if (lost.get(userId)?.name === who && !member?.get(userId)) { lost.delete(userId); render() } }, 90_000)
+    checkLostAll()
+  }, 1500)
+}
+
+// If everyone vanished at once without saying goodbye, it's probably our connection.
+function checkLostAll() {
+  if (!room) return
+  const others = Object.keys(member?.getAll() || {}).filter(id => id !== me)
+  if (!others.length && lost.size && conn.hadPeers && !conn.lostAll) { conn.lostAll = Date.now(); renderConn() }
+}
+function connBack() {
+  conn.hadPeers = true
+  if (conn.lostAll || conn.offline) {
+    const was = conn.lostAll || conn.offline
+    conn.lostAll = 0
+    if (navigator.onLine) conn.offline = false
+    renderConn()
+    if (was) { toast('Reconnected'); catchUp() }
+  }
+}
+addEventListener('offline', () => { conn.offline = true; renderConn() })
+addEventListener('online', () => { conn.offline = false; if (room && !Object.keys(member?.getAll() || {}).some(id => id !== me) && conn.hadPeers) conn.lostAll = Date.now(); renderConn() })
+setInterval(renderConn, 5000)
+
+function renderConn() {
+  const bar = $('connBar')
+  if (!bar) return
+  const down = !!room && (conn.offline || !!conn.lostAll)
+  bar.hidden = !down
+  if (!down) return
+  const long = conn.lostAll && Date.now() - conn.lostAll > 40_000
+  $('connText').textContent = conn.offline
+    ? "You're offline. Lodge will reconnect when your internet comes back."
+    : long ? "Still can't reach anyone. You can wait, or rejoin the space." : 'Lost the connection to everyone. Reconnecting…'
+  $('connRejoin').hidden = !long || conn.offline
+}
+$('connRejoin').onclick = () => {
+  const vc = voice.channel
+  sessionStorage.setItem('lodge.rejoin', JSON.stringify({code, voice: vc}))
+  try { act.bye?.send(true) } catch {}
+  location.reload()
+}
+
+// After a drop, ask someone for the chat we missed.
+function catchUp() {
+  historyAsked = false
+  const ids = Object.keys(members()).filter(id => id !== me)
+  if (ids.length) askHistory(ids[0])
+}
+
 // ---------- chat ----------
 
 // Catch up on messages sent while we were away, from the first person we meet.
 async function askHistory(userId) {
-  if (historyAsked) return
+  if (historyAsked || member?.get(userId)?.role !== 'member') return
   historyAsked = true
   try {
     const list = await act.history.request(null, {target: userId, timeoutMs: 8000})
@@ -395,22 +743,50 @@ function exportHistory() {
   return all
 }
 
+const cleanFile = f => (f && typeof f.id === 'string' && f.id.length <= 64
+  ? {id: f.id, name: String(f.name || 'file').slice(0, 120), type: String(f.type || '').slice(0, 80), size: Number(f.size) || 0, w: Number(f.w) || 0, h: Number(f.h) || 0}
+  : null)
+const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '🎉', '👀']
+function cleanReactions(r) {
+  const out = {}
+  if (!r || typeof r !== 'object') return out
+  for (const [e, who] of Object.entries(r)) {
+    if (!REACTIONS.includes(e) || !Array.isArray(who)) continue
+    const ids = [...new Set(who.filter(x => typeof x === 'string'))].slice(0, 50)
+    if (ids.length) out[e] = ids
+  }
+  return out
+}
+
 function addMessage(m, {quiet = false, noSave = false} = {}) {
   if (!m || typeof m.text !== 'string' || !m.id) return
+  const file = cleanFile(m.file)
+  if (!m.text && !file) return
   const ch = cleanKey(m.ch)
   const list = messages.get(ch) || []
-  if (list.some(x => x.id === m.id)) return
-  list.push({id: String(m.id).slice(0, 64), ch, from: String(m.from || ''), name: cleanName(m.name), text: m.text.slice(0, 2000), ts: Number(m.ts) || Date.now(), style: normalizeChat(m.style)})
+  const have = list.find(x => x.id === m.id)
+  if (have) {
+    // Already here: just take in any reactions we missed.
+    const r = cleanReactions(m.reactions)
+    for (const [e, ids] of Object.entries(r)) have.reactions[e] = [...new Set([...(have.reactions[e] || []), ...ids])]
+    if (!noSave) saveLocalHistory()
+    return
+  }
+  const msg = {id: String(m.id).slice(0, 64), ch, from: String(m.from || ''), name: cleanName(m.name), text: m.text.slice(0, 2000), ts: Number(m.ts) || Date.now(), style: normalizeChat(m.style), file, reactions: cleanReactions(m.reactions)}
+  list.push(msg)
   list.sort((a, b) => a.ts - b.ts)
   if (list.length > HISTORY_CAP) list.splice(0, list.length - HISTORY_CAP)
   messages.set(ch, list)
   if (!noSave) saveLocalHistory()
+  if (file) wantFile(file.id, msg.from)
   if (quiet) return
-  if (ch === tab) renderMessages()
+  if (ch === tab && !document.hidden) renderMessages()
   else {
     unread.add(ch)
+    if (ch === tab) renderMessages()
     renderTabs()
   }
+  updateBadge()
 }
 
 function openTab(key) {
@@ -419,6 +795,7 @@ function openTab(key) {
   $('msgInput').placeholder = key === 'space' ? `Message everyone in ${code}` : `Message ${key.slice(5)}`
   renderTabs()
   renderMessages()
+  updateBadge()
 }
 
 function renderTabs() {
@@ -430,28 +807,307 @@ function renderTabs() {
   $('tabs').querySelectorAll('[data-tab]').forEach(b => { b.onclick = () => openTab(b.dataset.tab) })
 }
 
+// @mentions: a name after @ that matches someone here, or your own name.
+const mentionsMe = text => {
+  const n = settings.name.toLowerCase()
+  return new RegExp(`(^|\\s)@${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[\\s,.!?:;])`, 'i').test(text) || /(^|\s)@(everyone|here)\b/i.test(text)
+}
+function markMentions(html) {
+  const names = [...new Set(Object.values(members()).map(m => m.name).concat(settings.name))].sort((a, b) => b.length - a.length)
+  if (!names.length) return html
+  const pat = names.map(n => esc(n).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
+  return html.replace(new RegExp(`(^|\\s)@(${pat}|everyone|here)(?=$|[\\s,.!?:;]|&)`, 'gi'), (all, sp, n) =>
+    `${sp}<span class="mention ${n.toLowerCase() === esc(settings.name).toLowerCase() || /^(everyone|here)$/i.test(n) ? 'me' : ''}">@${n}</span>`)
+}
+
+function fileHtml(m) {
+  const f = m.file
+  if (!f) return ''
+  const url = fileUrls.get(f.id)
+  if (isPicture(f.type)) {
+    const box = f.w && f.h ? `style="aspect-ratio:${f.w}/${f.h}"` : ''
+    return url
+      ? `<a class="chat-pic" href="${url}" target="_blank" rel="noopener" data-pic="${esc(f.id)}"><img src="${url}" alt="${esc(f.name)}" ${box}></a>`
+      : `<span class="chat-pic waiting" ${box}>Getting picture…</span>`
+  }
+  return `<span class="chat-file">${I.file || ''}<span class="fname">${esc(f.name)}</span><span class="muted small">${sizeText(f.size)}</span>${url
+    ? `<a class="dl" href="${url}" download="${esc(f.name)}">Download</a>` : '<span class="muted small">getting it…</span>'}</span>`
+}
+
+function reactionsHtml(m) {
+  const r = m.reactions || {}
+  const chips = Object.entries(r).map(([e, ids]) => {
+    const names = ids.map(id => nameOf(id)).join(', ')
+    return `<button type="button" class="react-chip ${ids.includes(me) ? 'mine' : ''}" data-react="${esc(m.id)}" data-emoji="${e}" title="${esc(names)}">${e} ${ids.length}</button>`
+  }).join('')
+  return `<span class="reacts">${chips}<button type="button" class="react-add" data-react-pick="${esc(m.id)}" title="React" aria-label="Add a reaction">☺+</button></span>`
+}
+
 function renderMessages() {
   const box = $('messages')
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40
   const list = (messages.get(tab) || []).map(m => ({...m, kind: 'msg'}))
   if (tab === 'space') list.push(...events.map(e => ({...e, kind: 'event'})))
   list.sort((a, b) => a.ts - b.ts)
   box.innerHTML = list.map(m => {
     const time = `<span class="ts">[${esc(clock(m.ts))}]</span>`
     if (m.kind === 'event') return `<div class="line event">${time} ${esc(m.text)}</div>`
-    const body = esc(m.text).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>')
-    return `<div class="line">${time} <b class="who ${m.from === me ? 'mine' : ''}" style="${nameStyle(m.style)}">&lt;${esc(m.name)}&gt;</b> <span class="text" style="${chatStyle(m.style)}">${body}</span></div>`
+    const linked = esc(m.text).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>')
+    const body = markMentions(linked)
+    const ping = m.from !== me && mentionsMe(m.text)
+    return `<div class="line msg ${ping ? 'pinged' : ''}" data-msg="${esc(m.id)}">${time} <b class="who ${m.from === me ? 'mine' : ''}" style="${nameStyle(m.style)}">&lt;${esc(m.name)}&gt;</b> <span class="text" style="${chatStyle(m.style)}">${body}</span>${fileHtml(m)}${reactionsHtml(m)}</div>`
   }).join('') || `<div class="line event">Nothing here yet.</div>`
-  box.scrollTop = box.scrollHeight
+  if (atBottom || renderMessages.first !== tab) {
+    box.scrollTop = box.scrollHeight
+    // Pictures grow the chat once they load, so keep it at the bottom.
+    box.querySelectorAll('.chat-pic img').forEach(img => { if (!img.complete) img.addEventListener('load', () => { box.scrollTop = box.scrollHeight }, {once: true}) })
+  }
+  renderMessages.first = tab
+}
+
+// ---------- reactions ----------
+
+function findMessage(id) {
+  for (const list of messages.values()) { const m = list.find(x => x.id === id); if (m) return m }
+  return null
+}
+function applyReaction(msgId, emoji, who, on) {
+  const m = findMessage(msgId)
+  if (!m || !REACTIONS.includes(emoji)) return
+  const ids = new Set(m.reactions[emoji] || [])
+  if (on) ids.add(who)
+  else ids.delete(who)
+  if (ids.size) m.reactions[emoji] = [...ids]
+  else delete m.reactions[emoji]
+  saveLocalHistory()
+  if (m.ch === tab) renderMessages()
+}
+function react(msgId, emoji) {
+  const m = findMessage(msgId)
+  if (!m) return
+  const on = !(m.reactions[emoji] || []).includes(me)
+  applyReaction(msgId, emoji, me, on)
+  sendTo(act.react, {msgId, emoji, on}).catch(() => {})
+}
+$('messages').addEventListener('click', e => {
+  const chip = e.target.closest('[data-react]')
+  if (chip) return react(chip.dataset.react, chip.dataset.emoji)
+  const add = e.target.closest('[data-react-pick]')
+  if (add) return openReactPicker(add)
+  const pic = e.target.closest('[data-emoji-pick]')
+  if (pic) { react(pic.dataset.for, pic.dataset.emojiPick); closeReactPicker() }
+})
+function openReactPicker(btn) {
+  closeReactPicker()
+  const pop = document.createElement('div')
+  pop.className = 'react-picker'
+  pop.id = 'reactPicker'
+  pop.innerHTML = REACTIONS.map(e => `<button type="button" data-emoji-pick="${e}" data-for="${esc(btn.dataset.reactPick)}">${e}</button>`).join('')
+  btn.closest('.line').append(pop)
+  setTimeout(() => document.addEventListener('pointerdown', outsidePicker, {once: true}), 0)
+}
+function outsidePicker(e) { if (!e.target.closest('#reactPicker')) closeReactPicker(); else document.addEventListener('pointerdown', outsidePicker, {once: true}) }
+function closeReactPicker() { $('reactPicker')?.remove() }
+
+// ---------- pictures and files ----------
+
+const fileUrls = new Map() // id -> object URL, once we have the file
+const fileWanted = new Map() // id -> when we last asked
+async function wantFile(id, from) {
+  if (fileUrls.has(id)) return
+  const url = await fileUrl(id)
+  if (url) { fileUrls.set(id, url); renderSoon(); return }
+  if (Date.now() - (fileWanted.get(id) || 0) < 15000 || !act.fileWant) return
+  // Ask whoever sent it first, then anyone else here who might have a copy.
+  const here = Object.keys(member?.getAll() || {}).filter(x => x !== me && allowed(x) && member.get(x)?.role === 'member')
+  const ask = here.includes(from) ? [from] : here
+  if (!ask.length) return
+  fileWanted.set(id, Date.now())
+  act.fileWant.send({id}, {target: ask}).catch(() => {})
+}
+let renderTimer = null
+const renderSoon = () => { clearTimeout(renderTimer); renderTimer = setTimeout(renderMessages, 60) }
+
+function setupChatExtras() {
+  act.react = room.makeAction('react')
+  act.file = room.makeAction('file')
+  act.fileWant = room.makeAction('fileWant')
+  act.react.onMessage((m, {userId}) => {
+    if (!allowed(userId) || typeof m?.msgId !== 'string' || typeof m.emoji !== 'string') return
+    applyReaction(m.msgId, m.emoji, userId, !!m.on)
+  })
+  act.file.onMessage(async (data, {userId, metadata}) => {
+    if (!allowed(userId) || !metadata || typeof metadata.id !== 'string') return
+    const f = findFileMeta(metadata.id)
+    if (!f) return // only files that a chat message mentions
+    const blob = data instanceof Blob ? data : new Blob([data], {type: f.type})
+    if (blob.size > MAX_FILE + 1024) return
+    await putFile(f.id, blob, f.name, f.type)
+    const url = await fileUrl(f.id)
+    if (url) { fileUrls.set(f.id, url); renderSoon() }
+  })
+  act.fileWant.onMessage(async (m, {userId}) => {
+    if (!allowed(userId) || typeof m?.id !== 'string') return
+    const f = await getFile(m.id)
+    if (f) act.file.send(f.blob, {target: userId, metadata: {id: m.id}}).catch(() => {})
+  })
+  // Pictures we already have from earlier visits.
+  for (const list of messages.values()) for (const m of list) if (m.file) wantFile(m.file.id, m.from)
+}
+function findFileMeta(id) {
+  for (const list of messages.values()) { const m = list.find(x => x.file?.id === id); if (m) return m.file }
+  return null
+}
+
+async function sendFile(file) {
+  if (!room || !file) return
+  if (lockedOut()) return
+  if (file.size > MAX_FILE) return toast(`That file is ${sizeText(file.size)}. Files can be up to ${sizeText(MAX_FILE)}.`)
+  let blob = file
+  let w = 0
+  let h = 0
+  if (isPicture(file.type)) {
+    try { ({blob, w, h} = await preparePicture(file)) } catch { blob = file }
+  }
+  const id = crypto.randomUUID()
+  const name = String(file.name || (isPicture(file.type) ? 'picture' : 'file')).slice(0, 120)
+  const type = blob.type || file.type || 'application/octet-stream'
+  await putFile(id, blob, name, type)
+  fileUrls.set(id, await fileUrl(id))
+  const text = $('msgInput').value.trim().slice(0, 2000)
+  $('msgInput').value = ''
+  const m = {id: crypto.randomUUID(), ch: tab, text, ts: Date.now(), name: settings.name, style: normalizeChat(profile.chat), file: {id, name, type, size: blob.size, w, h}}
+  addMessage({...m, from: me})
+  await sendTo(act.msg, m)
+  const t = targets() || Object.keys(member?.getAll() || {}).filter(x => x !== me && member.get(x)?.role === 'member')
+  if (t.length) act.file.send(blob, {target: t, metadata: {id}}).catch(err => toast(`Couldn't send the file: ${err.message}`))
+}
+$('attachBtn').onclick = () => $('fileInput').click()
+$('fileInput').onchange = async () => {
+  for (const f of [...$('fileInput').files].slice(0, 5)) await sendFile(f)
+  $('fileInput').value = ''
+}
+$('msgInput').addEventListener('paste', e => {
+  const files = [...(e.clipboardData?.files || [])]
+  if (!files.length) return
+  e.preventDefault()
+  files.slice(0, 5).forEach(sendFile)
+})
+const chatPane = $('messages').parentElement
+chatPane.addEventListener('dragover', e => { if (e.dataTransfer?.types?.includes('Files')) { e.preventDefault(); chatPane.classList.add('dropping') } })
+chatPane.addEventListener('dragleave', e => { if (!chatPane.contains(e.relatedTarget)) chatPane.classList.remove('dropping') })
+chatPane.addEventListener('drop', e => {
+  chatPane.classList.remove('dropping')
+  const files = [...(e.dataTransfer?.files || [])]
+  if (!files.length) return
+  e.preventDefault()
+  files.slice(0, 5).forEach(sendFile)
+})
+
+// ---------- @mention suggestions ----------
+
+function mentionQuery() {
+  const el = $('msgInput')
+  const before = el.value.slice(0, el.selectionStart)
+  const m = before.match(/(^|\s)@([^\s@]{0,32})$/)
+  return m ? m[2] : null
+}
+function renderMentionBox() {
+  const q = mentionQuery()
+  const box = $('mentionBox')
+  if (q === null) { box.hidden = true; return }
+  const names = [...new Set(Object.entries(members()).filter(([id]) => id !== me).map(([, m]) => m.name))]
+    .filter(n => n.toLowerCase().startsWith(q.toLowerCase())).slice(0, 6)
+  if ('everyone'.startsWith(q.toLowerCase())) names.push('everyone')
+  if (!names.length) { box.hidden = true; return }
+  box.innerHTML = names.map((n, i) => `<button type="button" class="${i === 0 ? 'on' : ''}" data-mention="${esc(n)}">@${esc(n)}</button>`).join('')
+  box.hidden = false
+}
+function pickMention(name) {
+  const el = $('msgInput')
+  const pos = el.selectionStart
+  const before = el.value.slice(0, pos).replace(/@([^\s@]{0,32})$/, `@${name} `)
+  el.value = before + el.value.slice(pos)
+  el.setSelectionRange(before.length, before.length)
+  $('mentionBox').hidden = true
+  el.focus()
+}
+$('msgInput').addEventListener('input', renderMentionBox)
+$('msgInput').addEventListener('keydown', e => {
+  const box = $('mentionBox')
+  if (box.hidden) return
+  const items = [...box.querySelectorAll('[data-mention]')]
+  const at = items.findIndex(b => b.classList.contains('on'))
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault()
+    const next = (at + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
+    items.forEach((b, i) => b.classList.toggle('on', i === next))
+  } else if (e.key === 'Tab' || e.key === 'Enter') {
+    e.preventDefault()
+    pickMention(items[Math.max(0, at)].dataset.mention)
+  } else if (e.key === 'Escape') box.hidden = true
+})
+$('mentionBox').addEventListener('pointerdown', e => {
+  const b = e.target.closest('[data-mention]')
+  if (b) { e.preventDefault(); pickMention(b.dataset.mention) }
+})
+
+// ---------- notices when Lodge is in the background ----------
+
+const baseTitle = document.title
+function updateBadge() {
+  const n = document.hidden || !document.hasFocus() ? unreadCount : 0
+  if (!n) unreadCount = 0
+  document.title = unreadCount ? `(${unreadCount}) ${baseTitle}` : baseTitle
+  try { unreadCount ? navigator.setAppBadge?.(unreadCount) : navigator.clearAppBadge?.() } catch {}
+}
+let unreadCount = 0
+function notifyMessage(m) {
+  if (m.from === me) return
+  const away = document.hidden || !document.hasFocus()
+  if (!away) return
+  unreadCount++
+  updateBadge()
+  const pinged = mentionsMe(m.text)
+  if (settings.notify === 'off' || (settings.notify === 'mentions' && !pinged)) return
+  if (!('Notification' in window) || Notification.permission !== 'granted') return
+  const where = m.ch === 'space' ? code : m.ch.slice(5)
+  try {
+    const n = new Notification(pinged ? `${m.name} mentioned you in ${where}` : `${m.name} in ${where}`, {
+      body: m.text ? m.text.slice(0, 140) : (m.file ? `Sent ${isPicture(m.file.type) ? 'a picture' : m.file.name}` : ''),
+      tag: `lodge-${m.ch}`,
+      icon: 'icon-192.png',
+      silent: false
+    })
+    n.onclick = () => { window.focus(); openTab(m.ch); n.close() }
+  } catch {}
+}
+const backHere = () => { if (!document.hidden && document.hasFocus()) { unreadCount = 0; updateBadge(); renderMessages() } }
+addEventListener('focus', backHere)
+document.addEventListener('visibilitychange', backHere)
+
+async function askNotify() {
+  if (!('Notification' in window)) { toast("This browser can't show notices"); return false }
+  if (Notification.permission === 'granted') return true
+  const r = await Notification.requestPermission().catch(() => 'denied')
+  if (r !== 'granted') toast('Notices are blocked. You can allow them in the browser\'s site settings.')
+  return r === 'granted'
 }
 
 $('composer').onsubmit = e => {
   e.preventDefault()
+  if (!$('mentionBox').hidden) return
   const text = $('msgInput').value.trim().slice(0, 2000)
-  if (!text || !room) return
+  if (!text || !room || lockedOut()) return
   const m = {id: crypto.randomUUID(), ch: tab, text, ts: Date.now(), name: settings.name, style: normalizeChat(profile.chat)}
-  act.msg.send(m)
+  sendTo(act.msg, m)
   addMessage({...m, from: me})
   $('msgInput').value = ''
+  if (!settings.notifyAsked && 'Notification' in window && Notification.permission === 'default') {
+    settings.notifyAsked = true
+    saveSettings()
+    toast('Tip: turn on notices in Settings to hear about new messages while Lodge is in the background')
+  }
 }
 
 // ---------- the channel tree ----------
@@ -465,13 +1121,14 @@ function render() {
 }
 
 function personRow(id, m) {
-  const state = m.deaf ? 'deaf' : m.muted ? 'muted' : m.speaking ? 'speaking' : ''
-  const icon = m.deaf ? I.headOff : m.muted ? I.micOff : `<span class="led-dot"></span>`
-  const tags = `${m.cam ? `<span class="tag" title="Camera on">${I.cam}</span>` : ''}${m.screen ? `<span class="tag" title="Sharing a screen">${I.screen}</span>` : ''}`
+  const silenced = !!rules.muted[id]
+  const state = m.deaf ? 'deaf' : (m.muted || silenced) ? 'muted' : m.speaking ? 'speaking' : ''
+  const icon = m.deaf ? I.headOff : (m.muted || silenced) ? I.micOff : `<span class="led-dot"></span>`
+  const tags = `${isOwnerId(id) ? `<span class="tag owner-tag" title="Owns this space">${I.crown}</span>` : ''}${m.cam ? `<span class="tag" title="Camera on">${I.cam}</span>` : ''}${m.screen ? `<span class="tag" title="Sharing a screen">${I.screen}</span>` : ''}`
   const p = profileOf(id)
   const face = p.avatar ? `<img class="mini-avatar" src="${p.avatar}" alt="">` : ''
   const color = state === '' ? nameStyle(p.chat) : ''
-  return `<div class="node person ${state} ${selected === `person:${id}` ? 'sel' : ''}" data-person="${esc(id)}" data-select="person:${esc(id)}" title="${esc(m.name)}${p.status ? ` · ${esc(p.status)}` : ''}${m.muted ? ' (mic muted)' : ''}${m.deaf ? ' (speakers muted)' : ''}"><span class="st">${icon}</span>${face}<span class="pname" style="${color}">${esc(m.name)}</span>${id === me ? '<span class="you">you</span>' : ''}${tags}</div>`
+  return `<div class="node person ${state} ${selected === `person:${id}` ? 'sel' : ''}" data-person="${esc(id)}" data-select="person:${esc(id)}" title="${esc(m.name)}${p.status ? ` · ${esc(p.status)}` : ''}${silenced ? ' (muted by the owner)' : m.muted ? ' (mic muted)' : ''}${m.deaf ? ' (speakers muted)' : ''}"><span class="st">${icon}</span>${face}<span class="pname" style="${color}">${esc(m.name)}</span>${id === me ? '<span class="you">you</span>' : ''}${tags}</div>`
 }
 
 function renderTree() {
@@ -527,6 +1184,18 @@ function toggleOwnLook(e) {
   renderInfo()
 }
 
+function spaceRulesHtml() {
+  const owner = rules.v ? (rules.owners.includes(me) || amOwner() ? 'You' : esc(rules.ownerName || 'Someone')) : ''
+  let html = owner ? `<dl><dt>Owner</dt><dd>${owner}</dd><dt>Password</dt><dd>${rules.pass ? `${I.lock} On` : 'Off'}</dd></dl>` : ''
+  if (!amOwner()) return html
+  const bans = Object.entries(rules.bans)
+  html += `<div class="owner-box"><div class="small owner-label">${I.crown} Owner tools</div>
+    <div class="row"><button type="button" id="infoPass">${rules.pass ? 'Change or turn off the password' : 'Set a password'}</button></div>
+    ${bans.length ? `<div class="small">Banned</div>${bans.map(([id, n]) => `<div class="ban-row"><span>${esc(n)}</span><button type="button" data-unban="${esc(id)}">Let back in</button></div>`).join('')}` : ''}
+    <p class="muted small">Click someone in the list to mute, kick or ban them.</p></div>`
+  return html
+}
+
 function renderInfo() {
   if (!layout) return
   const box = $('info')
@@ -557,14 +1226,21 @@ function renderInfo() {
       ${m.cam || m.screen ? `<dt>Sharing</dt><dd>${[m.cam && 'Camera', m.screen && 'Screen'].filter(Boolean).join(' and ')}</dd>` : ''}</dl>
       ${id !== me ? `<label>Volume for ${esc(m.name)} <span class="vol-row"><input type="range" class="vol" min="0" max="100" value="${vol}" data-vol="${esc(id)}"><span class="muted small" id="volVal">${vol}%</span></span></label>` : ''}
       ${id !== me && m.screen ? `<label>Sound from ${esc(m.name)}'s screen <span class="vol-row"><input type="range" class="vol" min="0" max="100" value="${Math.round((settings.shareVolumes[id] ?? 1) * 100)}" data-share-vol="${esc(id)}"><span class="muted small" id="shareVolVal">${Math.round((settings.shareVolumes[id] ?? 1) * 100)}%</span></span></label>` : ''}
-      ${id !== me && m.voice ? '<div class="row"><button type="button" id="infoObs">Copy OBS link for this person</button></div>' : ''}`
+      ${id !== me && m.voice ? '<div class="row"><button type="button" id="infoObs">Copy OBS link for this person</button></div>' : ''}
+      ${rules.muted[id] ? `<p class="muted small">${id === me ? 'The owner muted you for everyone.' : 'Muted for everyone by the owner.'}</p>` : ''}
+      ${amOwner() && id !== me ? `<div class="owner-box"><div class="small owner-label">${I.crown} Owner tools</div><div class="row">
+        <button type="button" data-own="${rules.muted[id] ? 'unmute' : 'mute'}">${rules.muted[id] ? 'Unmute for everyone' : 'Mute for everyone'}</button>
+        <button type="button" data-own="kick">Kick</button>
+        <button type="button" class="danger" data-own="ban">Ban</button></div>
+        <p class="muted small">Kick sends them out for 5 minutes. Ban keeps them out until you let them back in.</p></div>` : ''}`
   } else {
     html = `<div class="info-head">${I.server}<b>${esc(code)}</b></div>
       <dl><dt>Online</dt><dd>${Object.keys(all).length}</dd><dt>Rooms</dt><dd>${(layout.get()?.voice || []).length}, up to ${VOICE_CAP} people each</dd>
       <dt>You</dt><dd>${esc(settings.name)}${voice.channel ? `, in ${esc(voice.channel)}` : ''}</dd></dl>
       <div class="row"><button type="button" id="infoInvite">Copy invite link</button></div>
       ${styledBy()}
-      <p class="muted small">Double-click a room to join it. Anyone with the space code can come in.</p>`
+      ${spaceRulesHtml()}
+      <p class="muted small">Double-click a room to join it. ${rules.pass ? 'People need the code and the password to come in.' : 'Anyone with the space code can come in.'}</p>`
   }
   box.innerHTML = html
   if ($('infoJoin')) $('infoJoin').onclick = () => joinVoice(selected.slice(5))
@@ -573,6 +1249,9 @@ function renderInfo() {
   if ($('infoEditProfile')) $('infoEditProfile').onclick = editProfile
   if ($('infoOpenPage')) $('infoOpenPage').onclick = () => openPage(selected.slice(7))
   if ($('infoOwnLook')) $('infoOwnLook').onclick = toggleOwnLook
+  if ($('infoPass')) $('infoPass').onclick = openPassDialog
+  box.querySelectorAll('[data-own]').forEach(b => { b.onclick = () => ownerAction(b.dataset.own, selected.slice(7)) })
+  box.querySelectorAll('[data-unban]').forEach(b => { b.onclick = () => ownerAction('unban', b.dataset.unban) })
   if ($('infoObs')) $('infoObs').onclick = e => {
     const id = selected.slice(7)
     copy(obsLink({voice: all[id].voice, show: 'person', person: id, owner: me}), e.target, 'Copy OBS link for this person')
@@ -671,7 +1350,7 @@ function tick() {
     voice.level = Math.sqrt(sum / buf.length)
     const now = performance.now()
     if (voice.level > settings.threshold) voice.lastLoud = now
-    const wantOpen = !voice.muted && !voice.deaf && !!voice.channel &&
+    const wantOpen = !voice.muted && !voice.deaf && !!voice.channel && !rules.muted[me] && !lockedOut() &&
       (settings.mode === 'ptt' ? voice.pttDown : now - voice.lastLoud < 350)
     const track = voice.send?.getAudioTracks()[0]
     if (track && track.enabled !== wantOpen) track.enabled = wantOpen
@@ -741,9 +1420,9 @@ $('leaveVoiceBtn').onclick = leaveVoice
 function syncSends() {
   if (!room || !member) return
   const wantVoice = new Set()
-  if (voice.channel) {
+  if (voice.channel && !lockedOut()) {
     for (const [id, m] of Object.entries(member.getAll())) {
-      if (!m || id === me || m.voice !== voice.channel) continue
+      if (!m || id === me || m.voice !== voice.channel || !allowed(id)) continue
       if (m.role === 'member') wantVoice.add(id)
       if (m.role === 'obs' && m.owner !== me && (m.want === 'room' || (m.want === 'person' && m.person === me))) wantVoice.add(id)
     }
@@ -790,7 +1469,7 @@ function syncSends() {
 
 function attachAudio(userId, stream) {
   const m = member?.get(userId)
-  if (!voice.channel || !m || m.voice !== voice.channel) return
+  if (!voice.channel || !m || m.voice !== voice.channel || !allowed(userId)) return
   let el = remoteAudio.get(userId)
   if (!el) {
     el = new Audio()
@@ -807,7 +1486,7 @@ function attachAudio(userId, stream) {
 function applyVolumes() {
   for (const [id, el] of remoteAudio) {
     el.volume = Math.max(0, Math.min(1, settings.volumes[id] ?? 1))
-    el.muted = voice.deaf
+    el.muted = voice.deaf || !!rules.muted[id]
   }
   for (const [id, el] of shareAudio) {
     el.volume = Math.max(0, Math.min(1, settings.shareVolumes[id] ?? 1))
@@ -1181,6 +1860,7 @@ async function openSettings(section) {
   $('meterMark').style.left = `${(settings.threshold / 0.15) * 100}%`
   $('noiseFilter').checked = settings.noise
   $('joinSounds').checked = settings.sounds
+  $('notifyMode').value = 'Notification' in window && Notification.permission === 'granted' ? settings.notify : 'off'
   $('ownerStyle').checked = settings.ownerStyle
   $('embedsOn').checked = settings.embeds
   $('autoplayOn').checked = settings.autoplay
@@ -1255,6 +1935,12 @@ $('threshold').oninput = () => {
 }
 $('noiseFilter').onchange = async () => { settings.noise = $('noiseFilter').checked; saveSettings(); if (voice.mic) await openMic().catch(() => {}) }
 $('joinSounds').onchange = () => { settings.sounds = $('joinSounds').checked; saveSettings() }
+$('notifyMode').onchange = async () => {
+  const v = $('notifyMode').value
+  if (v !== 'off' && !(await askNotify())) { $('notifyMode').value = 'off'; settings.notify = 'off' } else settings.notify = v
+  settings.notifyAsked = true
+  saveSettings()
+}
 $('ownerStyle').onchange = () => { settings.ownerStyle = $('ownerStyle').checked; plainNow = false; saveSettings(); refreshLook(); renderInfo() }
 $('embedsOn').onchange = () => { settings.embeds = $('embedsOn').checked; saveSettings() }
 $('autoplayOn').onchange = () => { settings.autoplay = $('autoplayOn').checked; saveSettings() }
@@ -1304,7 +1990,8 @@ $('setName').onchange = async () => {
 // ---------- OBS add-on links ----------
 
 function obsLink(params) {
-  return appUrl('obs.html', `#${new URLSearchParams({space: code, ...params})}`)
+  // In a space with a password, the link carries proof that you know it (not the password itself).
+  return appUrl('obs.html', `#${new URLSearchParams({space: code, ...params, ...(rules.pass && myKnock ? {knock: myKnock} : {})})}`)
 }
 function fillObs() {
   const lay = layout.get()
@@ -1349,6 +2036,14 @@ $('codeInput').onkeydown = e => { if (e.key === 'Enter') $('joinBtn').click() }
 const hash = new URLSearchParams(location.hash.slice(1))
 const preset = hash.get('join') || hash.get('space')
 if (preset) $('codeInput').value = cleanCode(preset)
+const removedNote = sessionStorage.getItem('lodge.removed')
+if (removedNote) { sessionStorage.removeItem('lodge.removed'); lobbyError(removedNote); $('codeInput').value = '' }
+try {
+  // "Rejoin now" after a dropped connection: go straight back in, and back to the voice room.
+  const back = JSON.parse(sessionStorage.getItem('lodge.rejoin') || 'null')
+  sessionStorage.removeItem('lodge.rejoin')
+  if (back?.code) enterSpace(back.code).then(() => { if (back.voice) setTimeout(() => joinVoice(back.voice), 1500) })
+} catch {}
 renderRecent()
 refreshLook()
 requestAnimationFrame(tick)
@@ -1375,4 +2070,7 @@ $('updateBtn').onclick = () => {
 }
 setInterval(checkForUpdate, 60_000)
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkForUpdate() })
-window.addEventListener('beforeunload', () => { try { room?.leave() } catch {} })
+window.addEventListener('beforeunload', () => { try { act.bye?.send(true) } catch {} try { room?.leave() } catch {} })
+
+// For the automated tests only (not in the built app).
+if (import.meta.env?.DEV) window.__lodge = {get rules() { return rules }, get myKnock() { return myKnock }, get pendingPass() { return pendingPass }, amOwner, get trusted() { return [...trusted] }}

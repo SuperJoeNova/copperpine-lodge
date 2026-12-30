@@ -165,6 +165,45 @@ svg { width: 18px; height: 18px; flex-shrink: 0; }
 .line.event { color: var(--dim); font-style: italic; }
 .composer { display: flex; gap: 4px; padding: 4px; border-top: 1px solid var(--line); }
 .composer input { flex: 1; }
+.composer .attach { padding: 4px 8px; display: flex; align-items: center; }
+.chat-pane { position: relative; }
+.chat-pane.dropping .log { outline: 2px dashed var(--copper); outline-offset: -6px; }
+.line.msg { position: relative; padding: 1px 4px; margin: 0 -4px; border-radius: var(--radius); }
+.line.msg:hover { background: var(--hover); }
+.line.pinged { background: rgba(208,138,74,.12); box-shadow: inset 2px 0 0 var(--copper); }
+.mention { color: var(--copper-light); font-weight: 500; background: rgba(208,138,74,.14); border-radius: 2px; padding: 0 2px; }
+.mention.me { background: rgba(208,138,74,.32); color: var(--cream); }
+.chat-pic { display: block; margin: 4px 0 2px; max-width: min(360px, 100%); }
+.chat-pic img { display: block; max-width: 100%; max-height: 280px; border-radius: var(--radius); border: 1px solid var(--line-2); background: var(--panel-2); }
+.chat-pic.waiting { display: grid; place-items: center; width: 220px; max-height: 160px; min-height: 60px; font-size: 12px; color: var(--dim); background: var(--panel-2); border: 1px dashed var(--line-2); border-radius: var(--radius); }
+.chat-file { display: inline-flex; align-items: center; gap: 8px; margin: 4px 0 2px; padding: 5px 10px; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: var(--radius); max-width: 100%; }
+.chat-file .fname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
+.chat-file .dl { font-weight: 500; }
+.reacts { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 6px; vertical-align: middle; }
+.reacts:empty { display: none; }
+.react-chip { padding: 0 6px; font-size: 12px; line-height: 20px; border-radius: 10px; background: var(--panel-2); }
+.react-chip.mine { border-color: var(--copper); background: rgba(208,138,74,.2); }
+.react-add { padding: 0 6px; font-size: 12px; line-height: 20px; border-radius: 10px; opacity: 0; background: transparent; }
+.line.msg:hover .react-add, .react-add:focus-visible { opacity: .8; }
+@media (hover: none) { .react-add { opacity: .5; } }
+.react-picker { position: absolute; z-index: 5; right: 6px; top: -30px; display: flex; gap: 2px; padding: 3px; background: var(--panel-solid); border: 1px solid var(--line-2); border-radius: var(--radius); box-shadow: 0 4px 14px rgba(0,0,0,.4); }
+.react-picker button { padding: 2px 5px; font-size: 16px; background: transparent; border-color: transparent; }
+.mention-box { display: flex; flex-direction: column; margin: 0 4px; background: var(--panel-solid); border: 1px solid var(--line-2); border-radius: var(--radius); max-height: 180px; overflow-y: auto; }
+.mention-box button { text-align: left; background: transparent; border: 0; border-radius: 0; }
+.mention-box button.on { background: var(--sel); }
+.conn-bar { display: flex; align-items: center; gap: 8px; padding: 5px 10px; font-size: 13px; background: rgba(208,138,74,.18); border-bottom: 1px solid var(--sel-line); }
+.conn-bar button { margin-left: auto; padding: 2px 10px; }
+.spin { width: 12px; height: 12px; border: 2px solid var(--copper); border-right-color: transparent; border-radius: 50%; animation: spin 1s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+.owner-box { margin-top: 10px; padding: 8px 10px; border: 1px solid var(--sel-line); border-radius: var(--radius); background: rgba(208,138,74,.06); display: flex; flex-direction: column; gap: 6px; }
+.owner-label { display: flex; align-items: center; gap: 6px; color: var(--copper); font-weight: 700; text-transform: uppercase; letter-spacing: 1px; }
+.owner-label svg, dd svg { width: 14px; height: 14px; vertical-align: -2px; }
+.ban-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ban-row button { padding: 2px 8px; font-size: 12px; }
+button.danger { border-color: rgba(224,103,91,.6); color: var(--red); }
+button.danger:hover:not(:disabled) { border-color: var(--red); }
+.node .tag.owner-tag { color: var(--copper-light); }
 
 /* status bar */
 .statusbar { grid-area: status; display: flex; align-items: center; gap: 8px; font-size: 12px; padding: 3px 6px; margin: 0 -4px; background: var(--head); border-top: 1px solid var(--line-2); }

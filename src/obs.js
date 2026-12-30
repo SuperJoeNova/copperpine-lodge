@@ -40,7 +40,15 @@ async function main() {
   if (!code || !vc) return hint('This link is missing its space or room. Copy it again from Lodge.')
   const room = await openRoom(code, {identity: 'none'})
   const member = room.makeUserState('member', null)
+  // A space with a password: show the people there that this source was made by someone let in.
+  const k = hash.get('knock') || ''
+  const knock = room.makeAction('knock')
+  if (k) {
+    knock.onMessage((m, {userId}) => { if (m?.k === k && !m.ack) knock.send({k, ack: true}, {target: userId}).catch(() => {}) })
+    room.onUserJoin(({userId}) => knock.send({k, ack: false}, {target: userId}).catch(() => {}))
+  }
   await member.set({role: 'obs', voice: vc, want: show, person: show === 'person' ? person : null, owner})
+  if (k) knock.send({k, ack: false}).catch(() => {})
 
   if (show === 'overlay') {
     $('overlay').hidden = false
